@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../core/storage/app_database.dart';
@@ -12,12 +14,38 @@ import '../../core/storage/app_database.dart';
 /// （最多 800 条、几十 KB），浏览页面时写盘很频繁。放进临时库之后，
 /// 每次只写一行，浏览时几乎不产生磁盘写入。
 class SqliteCacheInfoRepository extends CacheInfoRepository {
-  SqliteCacheInfoRepository({this.legacyJsonPath});
+  SqliteCacheInfoRepository({this.legacyJsonPath, this.cacheDirectory});
 
   /// 旧版索引 JSON 文件的路径（首次启动时迁移过来）。
   final String? legacyJsonPath;
 
+  /// 图片缓存目录（`AppData\temp\image_cache`）的绝对路径。
+  ///
+  /// flutter_cache_manager 3.4.1 删文件时用的是 `io.File(relativePath)`，
+  /// 而 relativePath 只是 `<uuid>.jpg` 这样的文件名——它相对进程工作目录解析，
+  /// 删不到自定义 FileSystem 写进缓存目录的真实文件。所有删除都汇聚到本类的
+  /// [delete] / [deleteAll]，在这里补上目录前缀才能真正删掉图片。
+  final String? cacheDirectory;
+
+  /// 单轮清理最多处理 500 张：清理由读取触发、10 秒节流，一次删几千张会
+  /// 让 IO 和主线程卡住；攒着分批删，下一次触发继续。
+  static const int maxCleanupPerRun = 500;
+
+  /// 孤儿索引 / 孤儿图片的维护间隔（启动后先做一次，之后每 30 分钟一次）。
+  static const Duration maintenanceInterval = Duration(minutes: 30);
+
+  /// 刚落盘的文件保护期：putFile 先建文件再写索引，别把中间态当孤儿删掉。
+  static const Duration _writeGracePeriod = Duration(minutes: 5);
+
   Database? _db;
+
+  /// 本轮清理已选中的 id，避免「超容量」与「过期」两轮重复计数。
+  final Set<int> _batchIds = <int>{};
+  DateTime _batchStartedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _batchRemaining = maxCleanupPerRun;
+
+  bool _maintaining = false;
+  DateTime _lastMaintenanceAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<Database> _database() async {
     final db = _db;
@@ -166,7 +194,22 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
   @override
   Future<int> delete(int id) async {
     final db = await _database();
-    return db.delete('cache_index', where: 'id = ?', whereArgs: [id]);
+    final rows = await db.query(
+      'cache_index',
+      columns: ['relative_path'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    final result = await db.delete(
+      'cache_index',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    await _deleteCachedFiles(
+      rows.map((row) => (row['relative_path'] as String?) ?? ''),
+    );
+    return result;
   }
 
   @override
@@ -174,14 +217,50 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
     final list = ids.toList(growable: false);
     if (list.isEmpty) return 0;
     final db = await _database();
-    // 一条 DELETE 删完：清理缓存时可能一次淘汰几百条，逐条 delete 会
-    // 产生同样数量的语句和事务。
-    final placeholders = List.filled(list.length, '?').join(',');
-    return db.delete(
-      'cache_index',
-      where: 'id IN ($placeholders)',
-      whereArgs: list,
-    );
+    var total = 0;
+    // SQLite 默认最多 999 个绑定参数，分批删避免超上限。
+    const chunkSize = 400;
+    for (var start = 0; start < list.length; start += chunkSize) {
+      final end = start + chunkSize > list.length ? list.length : start + chunkSize;
+      final chunk = list.sublist(start, end);
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await db.query(
+        'cache_index',
+        columns: ['relative_path'],
+        where: 'id IN ($placeholders)',
+        whereArgs: chunk,
+      );
+      // 一条 DELETE 删完：清理缓存时可能一次淘汰几百条，逐条 delete 会
+      // 产生同样数量的语句和事务。
+      total += await db.delete(
+        'cache_index',
+        where: 'id IN ($placeholders)',
+        whereArgs: chunk,
+      );
+      await _deleteCachedFiles(
+        rows.map((row) => (row['relative_path'] as String?) ?? ''),
+      );
+    }
+    return total;
+  }
+
+  /// 把索引里存的文件名拼成缓存目录下的绝对路径再删。
+  ///
+  /// 用 [p.basename] 兜底：即使旧索引混进绝对路径或 `..`，也只会删到缓存
+  /// 目录里的同名文件，不会误伤别处。
+  Future<void> _deleteCachedFiles(Iterable<String> relativePaths) async {
+    final dir = cacheDirectory;
+    if (dir == null || dir.isEmpty) return;
+    for (final relativePath in relativePaths) {
+      final trimmed = relativePath.trim();
+      if (trimmed.isEmpty) continue;
+      final name = p.basename(trimmed);
+      if (name.isEmpty || name == '.' || name == '..') continue;
+      try {
+        final file = File(p.join(dir, name));
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    }
   }
 
   @override
@@ -193,25 +272,152 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
 
   @override
   Future<List<CacheObject>> getObjectsOverCapacity(int capacity) async {
+    // flutter_cache_manager 每次清理都会先调这里：顺手做一次（节流后的）
+    // 孤儿索引 / 孤儿图片维护，用户手动删掉文件后索引不会一直悬着。
+    _maybeMaintain();
     final all = await getAllObjects();
     all.sort(
       (c1, c2) =>
           (c1.touched ?? DateTime(0)).compareTo(c2.touched ?? DateTime(0)),
     );
     if (all.length <= capacity) return <CacheObject>[];
-    return all.getRange(0, all.length - capacity).toList();
+    return _takeBatch(all.getRange(0, all.length - capacity).toList());
   }
 
   @override
   Future<List<CacheObject>> getOldObjects(Duration maxAge) async {
     final oldestTimestamp = DateTime.now().subtract(maxAge);
     final all = await getAllObjects();
-    return all
+    final old = all
         .where(
           (element) =>
               (element.touched ?? DateTime(0)).isBefore(oldestTimestamp),
         )
         .toList();
+    return _takeBatch(old);
+  }
+
+  /// 每轮清理最多交出 [maxCleanupPerRun] 张，超出的留给下一次触发。
+  /// flutter_cache_manager 的清理由读取触发、10 秒节流，分批既不卡顿，
+  /// 也不会因为一次删太多而反复触发清理。
+  List<CacheObject> _takeBatch(List<CacheObject> candidates) {
+    final now = DateTime.now();
+    if (now.difference(_batchStartedAt) > const Duration(seconds: 10)) {
+      _batchStartedAt = now;
+      _batchRemaining = maxCleanupPerRun;
+      _batchIds.clear();
+    }
+    final selected = <CacheObject>[];
+    for (final object in candidates) {
+      if (selected.length >= _batchRemaining) break;
+      final id = object.id;
+      if (id != null && !_batchIds.add(id)) continue;
+      selected.add(object);
+    }
+    _batchRemaining -= selected.length;
+    return selected;
+  }
+
+  void _maybeMaintain() {
+    if (_maintaining) return;
+    if (DateTime.now().difference(_lastMaintenanceAt) < maintenanceInterval) {
+      return;
+    }
+    unawaited(maintain());
+  }
+
+  /// 维护索引与磁盘的一致性：
+  /// * **孤儿索引**：索引行在、图片文件被用户 / 外部工具删了 → 删索引行；
+  /// * **孤儿图片**：图片在、索引行没了（旧版本删了索引却没删文件）→ 删文件。
+  ///
+  /// 只在触发缓存清理时按 [maintenanceInterval] 节流执行，单轮同样最多处理
+  /// [maxCleanupPerRun] 张；刚落盘 5 分钟内的文件不动，避免误删正在写入的图。
+  Future<({int indexes, int files})> maintain({bool force = false}) async {
+    if (_maintaining) return (indexes: 0, files: 0);
+    final now = DateTime.now();
+    if (!force && now.difference(_lastMaintenanceAt) < maintenanceInterval) {
+      return (indexes: 0, files: 0);
+    }
+    final dir = cacheDirectory;
+    if (dir == null || dir.isEmpty) return (indexes: 0, files: 0);
+    final directory = Directory(dir);
+    if (!await directory.exists()) return (indexes: 0, files: 0);
+
+    _maintaining = true;
+    _lastMaintenanceAt = now;
+    try {
+      final db = await _database();
+      final rows = await db.query(
+        'cache_index',
+        columns: ['id', 'relative_path'],
+      );
+      final indexedNames = <String>{};
+      final orphanIds = <int>[];
+      for (final row in rows) {
+        final id = row['id'] as int?;
+        if (id == null) continue;
+        final raw = ((row['relative_path'] as String?) ?? '').trim();
+        final name = raw.isEmpty ? '' : p.basename(raw);
+        if (name.isEmpty || name == '.' || name == '..') {
+          orphanIds.add(id);
+          continue;
+        }
+        indexedNames.add(name);
+        try {
+          if (!await File(p.join(dir, name)).exists()) orphanIds.add(id);
+        } catch (_) {
+          orphanIds.add(id);
+        }
+      }
+
+      // 目录里的孤儿文件，按修改时间从旧到新挑，一轮最多 500 张。
+      final candidates = <({File file, DateTime modified})>[];
+      await for (final entity in directory.list(
+        recursive: false,
+        followLinks: false,
+      )) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (!_isCacheImage(name) || indexedNames.contains(name)) continue;
+        try {
+          final modified = (await entity.stat()).modified;
+          if (now.difference(modified) < _writeGracePeriod) continue;
+          candidates.add((file: entity, modified: modified));
+        } catch (_) {}
+      }
+      candidates.sort((a, b) => a.modified.compareTo(b.modified));
+
+      var files = 0;
+      for (final candidate in candidates) {
+        if (files >= maxCleanupPerRun) break;
+        try {
+          await candidate.file.delete();
+          files++;
+        } catch (_) {}
+      }
+
+      var indexes = 0;
+      for (final id in orphanIds) {
+        if (indexes >= maxCleanupPerRun) break;
+        try {
+          await db.delete('cache_index', where: 'id = ?', whereArgs: [id]);
+          indexes++;
+        } catch (_) {}
+      }
+      return (indexes: indexes, files: files);
+    } catch (_) {
+      return (indexes: 0, files: 0);
+    } finally {
+      _maintaining = false;
+    }
+  }
+
+  /// 只认缓存管理器写出来的图片扩展名，避免误删目录里其它文件。
+  bool _isCacheImage(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0) return false;
+    const extensions = {'jpg', 'png', 'webp', 'gif', 'img'};
+    return extensions.contains(name.substring(dot + 1).toLowerCase());
   }
 
   @override

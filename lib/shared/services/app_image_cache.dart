@@ -35,6 +35,7 @@ class AppImageCache {
   static const int _minBytes = 100;
 
   static CacheManager? _manager;
+  static SqliteCacheInfoRepository? _repository;
   static String? _currentKey;
 
   /// 当前缓存目录（用于目录变化时清理旧目录）。
@@ -70,6 +71,15 @@ class AppImageCache {
     final key = '${_key}_${dir.path.hashCode.toRadixString(16)}';
     if (key == _currentKey && _manager != null) return;
     _currentKey = key;
+    // 缓存索引（索引 + 元数据）放进临时库：以前是一个 JSON 文件，
+    // 每新增 / 淘汰一张图片都要整个重写一遍。
+    // cacheDirectory 必须传：flutter_cache_manager 只用相对文件名删文件，
+    // 不拼上这个目录就删不到 image_cache 里的图片（见仓库类注释）。
+    final repo = SqliteCacheInfoRepository(
+      legacyJsonPath: p.join(dir.path, '$key.json'),
+      cacheDirectory: dir.path,
+    );
+    _repository = repo;
     _manager = CacheManager(
       Config(
         key,
@@ -80,11 +90,7 @@ class AppImageCache {
         // `validTill` 只用来决定「要不要在后台重新下载一份」，两者互不影响。
         stalePeriod: stalePeriod,
         maxNrOfCacheObjects: maxCachedImages,
-        // 缓存索引（索引 + 元数据）放进临时库：以前是一个 JSON 文件，
-        // 每新增 / 淘汰一张图片都要整个重写一遍。
-        repo: SqliteCacheInfoRepository(
-          legacyJsonPath: p.join(dir.path, '$key.json'),
-        ),
+        repo: repo,
         fileSystem: _CacheDirFileSystem(dir.path),
       ),
     );
@@ -94,6 +100,25 @@ class AppImageCache {
       unawaited(_deleteDirectoryQuietly(previousDir));
     }
     unawaited(_cleanupLegacyIndex());
+    // 启动 / 换目录后延迟做一次一致性维护，不阻塞启动；之后由清理流程按
+    // 30 分钟间隔继续触发（见 SqliteCacheInfoRepository._maybeMaintain）。
+    unawaited(
+      Future<void>.delayed(
+        const Duration(seconds: 10),
+        () async {
+          await maintain();
+        },
+      ),
+    );
+  }
+
+  /// 维护图片缓存索引与磁盘文件的一致性：删孤儿索引、删孤儿图片。
+  ///
+  /// 正常无需手动调用；暴露出来便于「清除缓存」之外的排障与测试。
+  static Future<({int indexes, int files})> maintain() async {
+    final repo = _repository;
+    if (repo == null) return (indexes: 0, files: 0);
+    return repo.maintain();
   }
 
   /// 删除目录（失败静默：文件被占用时留给「清除缓存」处理）。
