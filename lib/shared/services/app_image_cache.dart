@@ -19,7 +19,8 @@ import 'sqlite_cache_info_repository.dart';
 ///
 /// 歌曲封面、歌单 / 榜单封面、搜索结果、听歌识曲的图片都写在这里，用图片
 /// 地址（或自定义 key）作缓存键。淘汰规则由 `flutter_cache_manager` 负责：
-/// 最多保留 [maxCachedImages] 张、[stalePeriod] 内没用过的自动删除。
+/// 缓存涨到 [maxCachedImages] 张时一次删掉最旧的 500 张（降到 1500），
+/// [stalePeriod] 内没用过的自动删除；孤儿索引 / 孤儿图片在清理时一次性清完。
 class AppImageCache {
   AppImageCache._();
 

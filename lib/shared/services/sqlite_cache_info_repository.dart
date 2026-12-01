@@ -27,8 +27,8 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
   /// [delete] / [deleteAll]，在这里补上目录前缀才能真正删掉图片。
   final String? cacheDirectory;
 
-  /// 单轮清理最多处理 500 张：清理由读取触发、10 秒节流，一次删几千张会
-  /// 让 IO 和主线程卡住；攒着分批删，下一次触发继续。
+  /// 容量淘汰时一次删 500 张：缓存涨到上限（2000）后一次删到 1500，
+  /// 要再涨回 2000 才会触发下一次，避免每加载一张就删一张、频繁清理。
   static const int maxCleanupPerRun = 500;
 
   /// 孤儿索引 / 孤儿图片的维护间隔（启动后先做一次，之后每 30 分钟一次）。
@@ -280,8 +280,11 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
       (c1, c2) =>
           (c1.touched ?? DateTime(0)).compareTo(c2.touched ?? DateTime(0)),
     );
-    if (all.length <= capacity) return <CacheObject>[];
-    return _takeBatch(all.getRange(0, all.length - capacity).toList());
+    // 达到上限才清理：一次删掉最旧的 500 张，降到 capacity - 500（1500）。
+    // 不是「只删超出的几张」——那样缓存会一直卡在 2000，每加载一张就删一张。
+    if (all.length < capacity) return <CacheObject>[];
+    final count = maxCleanupPerRun < all.length ? maxCleanupPerRun : all.length;
+    return _takeBatch(all.getRange(0, count).toList());
   }
 
   @override
@@ -297,9 +300,8 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
     return _takeBatch(old);
   }
 
-  /// 每轮清理最多交出 [maxCleanupPerRun] 张，超出的留给下一次触发。
-  /// flutter_cache_manager 的清理由读取触发、10 秒节流，分批既不卡顿，
-  /// 也不会因为一次删太多而反复触发清理。
+  /// 同一轮清理（容量淘汰 + 过期淘汰）合计最多交出 [maxCleanupPerRun] 张，
+  /// id 去重，避免两轮重复计数。容量淘汰与过期淘汰共用这一份预算。
   List<CacheObject> _takeBatch(List<CacheObject> candidates) {
     final now = DateTime.now();
     if (now.difference(_batchStartedAt) > const Duration(seconds: 10)) {
@@ -330,8 +332,8 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
   /// * **孤儿索引**：索引行在、图片文件被用户 / 外部工具删了 → 删索引行；
   /// * **孤儿图片**：图片在、索引行没了（旧版本删了索引却没删文件）→ 删文件。
   ///
-  /// 只在触发缓存清理时按 [maintenanceInterval] 节流执行，单轮同样最多处理
-  /// [maxCleanupPerRun] 张；刚落盘 5 分钟内的文件不动，避免误删正在写入的图。
+  /// 只在触发缓存清理时按 [maintenanceInterval] 节流执行，孤儿一次性清完，
+  /// 不分批；刚落盘 5 分钟内的文件不动，避免误删正在写入的图。
   Future<({int indexes, int files})> maintain({bool force = false}) async {
     if (_maintaining) return (indexes: 0, files: 0);
     final now = DateTime.now();
@@ -370,7 +372,8 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
         }
       }
 
-      // 目录里的孤儿文件，按修改时间从旧到新挑，一轮最多 500 张。
+      // 目录里的孤儿文件全部清掉（用户要求触发时一次性清理），
+      // 只跳过 5 分钟内刚落盘的，避免误删正在写入的图。
       final candidates = <({File file, DateTime modified})>[];
       await for (final entity in directory.list(
         recursive: false,
@@ -389,7 +392,6 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
 
       var files = 0;
       for (final candidate in candidates) {
-        if (files >= maxCleanupPerRun) break;
         try {
           await candidate.file.delete();
           files++;
@@ -398,7 +400,6 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
 
       var indexes = 0;
       for (final id in orphanIds) {
-        if (indexes >= maxCleanupPerRun) break;
         try {
           await db.delete('cache_index', where: 'id = ?', whereArgs: [id]);
           indexes++;
