@@ -272,17 +272,17 @@ class SqliteCacheInfoRepository extends CacheInfoRepository {
 
   @override
   Future<List<CacheObject>> getObjectsOverCapacity(int capacity) async {
-    // flutter_cache_manager 每次清理都会先调这里：顺手做一次（节流后的）
-    // 孤儿索引 / 孤儿图片维护，用户手动删掉文件后索引不会一直悬着。
-    _maybeMaintain();
     final all = await getAllObjects();
     all.sort(
       (c1, c2) =>
           (c1.touched ?? DateTime(0)).compareTo(c2.touched ?? DateTime(0)),
     );
+    if (all.length < capacity) return <CacheObject>[];
+    // 缓存涨到上限、准备一次删 500 张时，顺带做一次（节流后的）孤儿维护：
+    // 历史孤儿索引 / 孤儿图片在这里一次性清完，不在启动时固定执行。
+    _maybeMaintain();
     // 达到上限才清理：一次删掉最旧的 500 张，降到 capacity - 500（1500）。
     // 不是「只删超出的几张」——那样缓存会一直卡在 2000，每加载一张就删一张。
-    if (all.length < capacity) return <CacheObject>[];
     final count = maxCleanupPerRun < all.length ? maxCleanupPerRun : all.length;
     return _takeBatch(all.getRange(0, count).toList());
   }

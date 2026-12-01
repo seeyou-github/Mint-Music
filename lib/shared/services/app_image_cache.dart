@@ -101,16 +101,8 @@ class AppImageCache {
       unawaited(_deleteDirectoryQuietly(previousDir));
     }
     unawaited(_cleanupLegacyIndex());
-    // 启动 / 换目录后延迟做一次一致性维护，不阻塞启动；之后由清理流程按
-    // 30 分钟间隔继续触发（见 SqliteCacheInfoRepository._maybeMaintain）。
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 10),
-        () async {
-          await maintain();
-        },
-      ),
-    );
+    // 孤儿清理不在启动时固定执行：只在缓存涨到上限、触发容量淘汰时顺带
+    // 做一次（见 SqliteCacheInfoRepository.getObjectsOverCapacity）。
   }
 
   /// 维护图片缓存索引与磁盘文件的一致性：删孤儿索引、删孤儿图片。
