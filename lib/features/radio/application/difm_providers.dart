@@ -318,7 +318,8 @@ class DifmPlaybackController extends Notifier<void> {
     );
     await ref
         .read(playbackControllerProvider.notifier)
-        .setQueue(songs, userInitiated: false);
+        // 电台队列不保存、不记进度（见 PlaybackController.isRadioQueue）。
+        .setQueue(songs, userInitiated: false, radio: true);
     return true;
   }
 }

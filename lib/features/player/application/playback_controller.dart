@@ -105,6 +105,9 @@ final playbackControllerProvider =
         // / 续播的需求（升级时会清掉库里已有的本地记录）。下载的歌是
         // 「在线歌用本地文件播」，id 仍是在线歌曲，进度照常保存。
         if (song.isLocal) return;
+        // 电台是连续流：进度既不能跨设备同步，也不能用来「续播」
+        // （下次收听该是实时节目，不是上次那一分钟的录音）。
+        if (controller.isRadioQueue) return;
         if (!ref.read(markPlayedStatusProvider)) return;
         playedProgress.record(
           songId: song.id,
@@ -138,12 +141,30 @@ final playbackControllerProvider =
       List<Song>? savedQueue;
       Song? savedSong;
       String? savedQuality;
+      // 进入电台队列后是否已经清过落盘会话（避免每帧都发一次 DELETE）。
+      var radioSessionCleared = false;
 
       void persistSession() {
         // 初始读取完成前不写，避免启动时的空状态把上次会话清掉。
         if (!sessionReady || disposed) return;
         final current = controller.playbackState;
         final song = current.currentSong;
+        // 电台（DI.FM / 自定义 / 随机电台）不保存「正在播放的歌曲 + 队列」：
+        // 关掉再开会放一段过期音频，没有恢复价值。这里顺手把已经写进去的
+        // 普通会话清掉，避免从普通歌单切进电台后留下旧队列。
+        // 只在「刚进入电台队列」时清一次：state 每秒都会变，每次都清等于
+        // 每 3 秒往数据库发一条 DELETE。
+        if (controller.isRadioQueue) {
+          if (!radioSessionCleared) {
+            radioSessionCleared = true;
+            savedQueue = null;
+            savedSong = null;
+            savedQuality = null;
+            sessionStore.clear();
+          }
+          return;
+        }
+        radioSessionCleared = false;
         if (song == null || current.queue.isEmpty) {
           if (savedQueue != null) {
             savedQueue = null;
@@ -381,6 +402,16 @@ class PlaybackController extends StateNotifier<PlaybackState> {
   int _currentPlayRequestId = 0;
   int? _qualitySwitchRequestId;
   bool _settingQueue = false;
+
+  /// 当前队列是否来自「电台」（DI.FM 或自定义 / 随机电台）。
+  ///
+  /// 电台是连续流：正在播的歌曲、队列与播放进度都没有恢复价值，退出后
+  /// 再「续播」只会放一段过期音频。所以这类队列不写会话、不记进度
+  /// （见 `playbackControllerProvider` 里的 `persistSession` / `onProgress`）。
+  bool _radioQueue = false;
+
+  /// 当前队列是否来自电台。
+  bool get isRadioQueue => _radioQueue;
 
   /// 本次播放请求里，音源接口返回的最后一条具体错误（如「HTTP 412 …」）。
   /// 播放失败的提示语带上它，让用户看到接口真实原因而不是笼统的失败。
@@ -1217,6 +1248,8 @@ class PlaybackController extends StateNotifier<PlaybackState> {
     if (state.currentSong != null || state.queue.isNotEmpty) return false;
     if (queue.isEmpty) return false;
 
+    // 恢复出来的会话一定不是电台队列（电台从不落盘）。
+    _radioQueue = false;
     final safeIndex = index.clamp(0, queue.length - 1);
     _needsSourceLoad = true;
     state = state.copyWith(
@@ -2229,14 +2262,18 @@ class PlaybackController extends StateNotifier<PlaybackState> {
   ///
   /// [userInitiated]：是否由用户点歌 / 播放列表触发。电台开始起播时自己
   /// 调用的 setQueue 传 false，以免把这次起播当成用户切歌。
+  /// [radio]：这批歌是否来自电台（电台队列不保存、不记进度）。
   Future<void> setQueue(
     List<Song> songs, {
     int startIndex = 0,
     bool userInitiated = true,
+    bool radio = false,
   }) async {
     if (userInitiated) onUserPlaybackRequested?.call();
     _cancelPendingAutoNext();
     if (songs.isEmpty) return;
+    // 先落标记再改 state：persistSession 监听 state 变化，读到的是新值。
+    _radioQueue = radio;
     // 用户主动起播 → 解除 clearQueue() 设置的会话屏蔽，
     // 否则 playSongAt 里的 setAudioSource 会被忽略、根本播不出声音。
     _audioHandler.markSessionActive();
@@ -2272,7 +2309,8 @@ class PlaybackController extends StateNotifier<PlaybackState> {
     // 队列为空且无当前歌曲：从头开始播放这批歌曲。
     if (state.queue.isEmpty && state.currentSong == null) {
       _cancelPendingAutoNext();
-      await setQueue(songs);
+      // 电台补歌走到这里时队列刚好播空，保留电台标记。
+      await setQueue(songs, radio: _radioQueue);
       return;
     }
     // Remote URLs are transient. Resolve lazily when a song becomes current.

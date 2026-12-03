@@ -83,6 +83,12 @@ class PlaybackSessionStore {
       }
       if (queue.isEmpty) return null;
 
+      // 电台队列一律不恢复：旧版本会把 DI.FM 曲目写进会话，恢复出来只是
+      // 一段过期的直播切片。新版本电台队列根本不落盘，这里只做兼容清理。
+      if (queue.any((song) => song.id.startsWith('difm:'))) {
+        return null;
+      }
+
       var index = decoded['index'] is int ? decoded['index'] as int : 0;
       index = index.clamp(0, queue.length - 1);
 

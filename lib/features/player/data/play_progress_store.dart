@@ -41,6 +41,15 @@ class PlayProgressStore {
   /// 升级清理标记：本地音乐不再保存播放进度，清掉库里已有的本地歌曲记录。
   static const String _purgeLocalModule = 'purge_local_progress_v1';
 
+  /// 升级清理标记：电台（DI.FM）不再保存播放进度，清掉库里已有的电台记录。
+  static const String _purgeRadioModule = 'purge_radio_progress_v1';
+
+  /// DI.FM 曲目的 id 前缀（见 `difm_providers.dart` 的 `_songIdPrefix`）。
+  static const String _radioIdPrefix = 'difm:';
+
+  /// 是否是电台曲目的进度记录。电台是连续流，进度没有续播 / 同步的意义。
+  static bool isRadioSongId(String songId) => songId.startsWith(_radioIdPrefix);
+
   /// 单条 IN 删除语句的最大 id 数（SQLite 变量数有上限，本地歌库可能上千首）。
   static const int _purgeBatchSize = 500;
 
@@ -81,6 +90,7 @@ class PlayProgressStore {
       for (final row in rows) {
         final songId = '${row['song_id'] ?? ''}';
         if (songId.isEmpty || localIds.contains(songId)) continue;
+        if (isRadioSongId(songId)) continue;
         final ratio = (row['ratio'] as num?)?.toDouble() ?? 0;
         if (ratio <= 0) continue;
         result[songId] = PlayedProgress(
@@ -136,7 +146,8 @@ class PlayProgressStore {
       final localIds = await localSongIds();
       result['progress'] = [
         for (final row in await db.query('song_play_progress'))
-          if (!localIds.contains('${row['song_id'] ?? ''}'))
+          if (!localIds.contains('${row['song_id'] ?? ''}') &&
+              !isRadioSongId('${row['song_id'] ?? ''}'))
             {
               'songId': row['song_id'],
               'ratio': row['ratio'] ?? 0,
@@ -189,6 +200,8 @@ class PlayProgressStore {
         for (final row in rows) {
           final songId = '${row['songId'] ?? ''}';
           if (songId.isEmpty || localIds.contains(songId)) continue;
+          // 电台进度不写库（备份 / 云端里可能还留着旧记录）。
+          if (isRadioSongId(songId)) continue;
           await txn.insert('song_play_progress', {
             'song_id': songId,
             'ratio': (row['ratio'] as num?)?.toDouble() ?? 0,
@@ -235,6 +248,7 @@ class PlayProgressStore {
       for (final item in items) {
         final songId = '${item['songId'] ?? ''}';
         if (songId.isEmpty || localIds.contains(songId)) continue;
+        if (isRadioSongId(songId)) continue;
         final ratio = ((item['ratio'] as num?)?.toDouble() ?? 0).clamp(
           0.0,
           1.0,
@@ -359,10 +373,37 @@ class PlayProgressStore {
     }
   }
 
-  /// 启动时的一次性数据迁移链：旧临时库搬迁 + 本地歌曲进度清理。
+  /// 启动时的一次性数据迁移链：旧临时库搬迁 + 本地歌曲进度清理 + 电台进度清理。
   Future<void> _migrateLegacyAndPurgeLocal() async {
     await _migrateLegacy();
     await _purgeLocalProgressOnce();
+    await _purgeRadioProgressOnce();
+  }
+
+  /// 升级清理（只做一次）：电台（DI.FM）不再保存播放进度，把数据库里已有的
+  /// `difm:` 记录删掉。
+  ///
+  /// 电台曲目 id 带固定前缀，直接用 SQL `LIKE` 删即可，不需要像本地歌曲那样
+  /// 先取 id 集合。备份 / 云端快照里的旧记录由 [exportSnapshot] /
+  /// [importSnapshot] / [mergeRemote] 的过滤推平。
+  Future<void> _purgeRadioProgressOnce() async {
+    if (await AppDatabase.isMigrated(_purgeRadioModule)) return;
+    try {
+      final db = await AppDatabase.importantDatabase();
+      final removed = await db.delete(
+        'song_play_progress',
+        where: 'song_id LIKE ?',
+        whereArgs: ['$_radioIdPrefix%'],
+      );
+      await AppDatabase.checkpointImportant();
+      await AppDatabase.markMigrated(_purgeRadioModule);
+      if (removed > 0) {
+        debugPrint('[PlayProgress] 已清除 $removed 条电台播放进度');
+      }
+    } catch (e) {
+      // 不写标记：下次启动重试（清理是幂等的）。
+      debugPrint('[PlayProgress] 清除电台播放进度失败: $e');
+    }
   }
 
   /// 升级清理（只做一次）：本地音乐不再保存播放进度，把数据库里已有的

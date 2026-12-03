@@ -14,8 +14,10 @@ import '../../player/application/playback_controller.dart';
 import '../application/difm_providers.dart';
 import '../application/radio_providers.dart';
 import '../application/radio_session.dart';
+import '../data/difm_config.dart';
 import 'difm_error_dialog.dart';
 import 'difm_station_sheet.dart';
+import 'difm_ua_dialog.dart';
 import 'radio_category_manager_sheet.dart';
 import 'radio_edit_page.dart';
 
@@ -345,6 +347,8 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
                         showDifmStationSheet(context, colors);
                       } else if (value == 'edit') {
                         _pickDifmCover();
+                      } else if (value == 'ua') {
+                        _editDifmUserAgent();
                       }
                     },
                     itemBuilder: (context) => [
@@ -362,6 +366,16 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
                         value: 'edit',
                         child: Text(
                           context.tr('编辑电台'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'ua',
+                        child: Text(
+                          context.tr('UA 设置'),
                           style: TextStyle(
                             fontSize: 14,
                             color: colors.textPrimary,
@@ -433,6 +447,36 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
         failure,
       );
     }
+  }
+
+  /// 「UA 设置」：改 DI.FM 请求头里的 User-Agent。
+  ///
+  /// 保存后重建 [difmApiProvider]：新实例会重新读配置、丢弃绑定旧 UA 的会话，
+  /// 下一次起播就用新 UA 请求。
+  Future<void> _editDifmUserAgent() async {
+    final colors = ref.read(themeColorsProvider);
+    final ua = await showDifmUaDialog(context, colors);
+    if (!mounted || ua == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await DifmConfig.saveUserAgent(ua);
+    } catch (error) {
+      debugPrint('[RadioPanel] 保存 DI.FM UA 失败: $error');
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text(context.tr('UA 保存失败，请检查目录权限'))),
+      );
+      return;
+    }
+    if (!mounted) return;
+    ref.invalidate(difmApiProvider);
+    ref.read(difmLastFailureProvider.notifier).state = null;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(context.tr('UA 已保存，重新播放即可生效')),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   /// 编辑电台入口：给 DI.FM 卡片手动指定一张永久保存的封面。

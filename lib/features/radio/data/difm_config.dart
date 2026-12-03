@@ -50,9 +50,9 @@ class DifmConfig {
     // 空对象（`is_show_asset: false`），解析出来就是 0 首可播放曲目。
     // 注意 UA 必须全流程一致：首页取会话、channels、routines 都用它，否则
     // 会话会因为「与取会话时的 UA 不一致」被判成 403 Invalid Session。
-    userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36',
+    // 这串不带 Chrome 版本号也实测可用（首页 200、5 首全带签名地址），
+    // 而且更不容易随对方校验版本号失效。
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
     sessionKeyField: 'session_key',
     audioTokenField: 'audio_token',
     sessionCacheMinutes: 10,
@@ -164,25 +164,23 @@ class DifmConfig {
     return fallback;
   }
 
+  /// 外部配置的候选位置：新位置（`config\setting`）优先，旧的 `config\` 兜底。
+  static Future<List<File>> _overrideCandidates() async {
+    final setting = await AppPaths.settingsDirectory();
+    final root = await AppPaths.rootDirectory();
+    return [
+      File(p.join(setting.path, overrideFileName)),
+      File(p.join(root.path, AppPaths.configFolderName, overrideFileName)),
+    ];
+  }
+
   /// 外部覆盖文件：`<AppData>/config/setting/difm.json`。
   ///
   /// 旧版本放在 `config\` 根下；启动迁移会把这类散落文件搬进 `setting\`，
   /// 所以这里先读 setting，再按旧位置兜底读一次。
   static Future<DifmConfig?> _readExternal() async {
     try {
-      final candidates = <File>[
-        File(
-          p.join(
-            (await AppPaths.settingsDirectory()).path,
-            overrideFileName,
-          ),
-        ),
-      ];
-      final root = await AppPaths.rootDirectory();
-      candidates.add(
-        File(p.join(root.path, AppPaths.configFolderName, overrideFileName)),
-      );
-      for (final file in candidates) {
+      for (final file in await _overrideCandidates()) {
         if (!await file.exists()) continue;
         final decoded = jsonDecode(await file.readAsString());
         if (decoded is! Map) continue;
@@ -194,6 +192,47 @@ class DifmConfig {
       debugPrint('[DifmConfig] 外部配置读取失败，改用内置配置: $error');
       return null;
     }
+  }
+
+  /// 只改 UA 并写回 `config\setting\difm.json`。
+  ///
+  /// 写回时以「已有的外部配置」为底（没有就用打包资产），其它字段原样保留，
+  /// 避免用户自定义的 endpoints 等被冲掉。写盘后清空进程内配置缓存，
+  /// 下一次 [load] 重新读盘；调用方还需重建 `DifmApi`（旧实例缓存着旧 UA
+  /// 与绑定旧 UA 的会话）。
+  static Future<void> saveUserAgent(String userAgent) async {
+    final value = userAgent.trim();
+    if (value.isEmpty) return;
+    final data = <String, dynamic>{...?await _rawOverrideOrAsset()};
+    data['userAgent'] = value;
+    final file = (await _overrideCandidates()).first;
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
+    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data));
+    _cached = null;
+    _loading = null;
+    debugPrint('[DifmConfig] 已保存 UA: ${file.path}');
+  }
+
+  /// 现有外部配置的原始 JSON；没有外部文件就退回打包资产，保证写回不丢字段。
+  static Future<Map<String, dynamic>?> _rawOverrideOrAsset() async {
+    for (final file in await _overrideCandidates()) {
+      try {
+        if (!await file.exists()) continue;
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (error) {
+        debugPrint('[DifmConfig] 读取外部配置失败: $error');
+      }
+    }
+    try {
+      final decoded = jsonDecode(await rootBundle.loadString(assetPath));
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (error) {
+      debugPrint('[DifmConfig] 读取内置配置失败: $error');
+    }
+    return null;
   }
 
   /// 构建产物里打包的默认配置。

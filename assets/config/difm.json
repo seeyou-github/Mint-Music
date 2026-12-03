@@ -3,7 +3,7 @@
   "_comment": "DI.FM 易变配置。改完重启应用生效，不需要重新构建。外部覆盖文件放在 <AppData>/config/setting/difm.json（Windows 上即 Music.exe 同级 AppData\\config\\setting\\difm.json），优先级高于本文件。频道缓存 difm_catalog.json 也生成在同一目录。",
   "homeUrl": "https://www.di.fm/",
   "apiBaseUrl": "https://api.audioaddict.com/v1/di",
-  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
   "sessionKeyField": "session_key",
   "audioTokenField": "audio_token",
   "sessionCacheMinutes": 10,

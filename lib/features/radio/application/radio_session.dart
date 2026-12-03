@@ -322,7 +322,8 @@ class RadioSessionController extends Notifier<RadioSession?> {
       );
       await ref
           .read(playbackControllerProvider.notifier)
-          .setQueue(batch.songs, userInitiated: false);
+          // 电台队列不保存、不记进度（见 PlaybackController.isRadioQueue）。
+          .setQueue(batch.songs, userInitiated: false, radio: true);
     } catch (_) {
       // 已被取消的请求：安静返回，不弹「电台启动失败」。
       if (!_isStartCurrent(generation)) return;
@@ -398,7 +399,8 @@ class RadioSessionController extends Notifier<RadioSession?> {
       );
       await ref
           .read(playbackControllerProvider.notifier)
-          .setQueue(batch.songs, userInitiated: false);
+          // 电台队列不保存、不记进度（见 PlaybackController.isRadioQueue）。
+          .setQueue(batch.songs, userInitiated: false, radio: true);
     } catch (_) {
       // 已被取消的请求：安静返回，不弹「电台启动失败」。
       if (!_isStartCurrent(generation)) return;

@@ -27,6 +27,9 @@ Future<void> showDifmErrorDialog(
         '',
         '【${ctx.tr('错误原因')}】',
         failure.reason,
+        '',
+        '【${ctx.tr('提示')}】',
+        _uaHintText(ctx),
       ].join('\n');
       return AlertDialog(
         backgroundColor: colors.dialogSurface,
@@ -60,6 +63,38 @@ Future<void> showDifmErrorDialog(
                     body: failure.reason,
                     colors: colors,
                   ),
+                  const SizedBox(height: AppSpacing.md),
+                  // 大多数起播失败是 DI.FM 不再给当前 UA 下发音频地址，
+                  // 弹框里直接告诉用户去哪里改，省得只看到一串原始 JSON。
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          size: 16,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            _uaHintText(ctx),
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.45,
+                              color: colors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -88,6 +123,11 @@ Future<void> showDifmErrorDialog(
     },
   );
 }
+
+/// 起播失败的通用提示：DI.FM 需要浏览器 UA 才会下发音频地址。
+String _uaHintText(BuildContext context) => context.tr(
+  '提示：DI.FM 只给浏览器 UA 下发音频地址。若接口返回正常但曲目没有可播放地址，请在电台页 DI.FM 卡片右上角「更多 - UA 设置」里重新设置 UA。',
+);
 
 class _DebugSection extends StatelessWidget {
   const _DebugSection({
