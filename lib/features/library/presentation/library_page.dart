@@ -264,10 +264,10 @@ class LibraryPage extends ConsumerWidget {
       addAutomaticKeepAlives: false,
       addRepaintBoundaries: true,
       itemBuilder: (context, index) {
-        if (index == 0) {
+        if (index == 1) {
           return _buildFollowedArtistsCard(context, colors, followedCount);
         }
-        final playlist = playlists[index - 1];
+        final playlist = playlists[index == 0 ? 0 : index - 1];
         return _buildPlaylistCard(context, colors, playlist, index, ref);
       },
     );

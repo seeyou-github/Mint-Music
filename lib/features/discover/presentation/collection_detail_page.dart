@@ -401,15 +401,20 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
 
     setState(() => _following = true);
     try {
-      final manager = ref.read(musicSourceManagerProvider);
+      // 专辑数量只用于展示，音源接口失败时按 0 记录，不影响本地关注。
       var albumCount = 0;
-      if (_caps.info) {
-        final intro = await manager.getArtistInfo(item);
-        albumCount = intro?.albumCount ?? 0;
-      }
-      if (albumCount == 0 && _caps.albumList) {
-        final albums = await manager.getArtistAlbums(item, page: 1);
-        albumCount = albums.total ?? albums.items.length;
+      try {
+        final manager = ref.read(musicSourceManagerProvider);
+        if (_caps.info) {
+          final intro = await manager.getArtistInfo(item);
+          albumCount = intro?.albumCount ?? 0;
+        }
+        if (albumCount == 0 && _caps.albumList) {
+          final albums = await manager.getArtistAlbums(item, page: 1);
+          albumCount = albums.total ?? albums.items.length;
+        }
+      } catch (e) {
+        debugPrint('[CollectionDetailPage] 获取专辑数量失败，按 0 处理: $e');
       }
       final songCount = item.worksNum > 0
           ? item.worksNum
