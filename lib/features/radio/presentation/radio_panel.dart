@@ -376,7 +376,9 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
   }
 
   Future<void> _playSelectedDifm() async {
-    final ok = await ref.read(difmPlaybackControllerProvider).playSelected();
+    final ok = await ref
+        .read(difmPlaybackControllerProvider.notifier)
+        .playSelected();
     if (!mounted || ok) return;
     ScaffoldMessenger.of(
       context,

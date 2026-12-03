@@ -353,7 +353,9 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
     final coverOk = await ref
         .read(difmSelectionProvider.notifier)
         .selectChannel(channel);
-    final played = await ref.read(difmPlaybackControllerProvider).play(channel);
+    final played = await ref
+        .read(difmPlaybackControllerProvider.notifier)
+        .play(channel);
     if (!mounted) return;
     setState(() => _busy = false);
     final colors = ref.read(themeColorsProvider);
