@@ -10,8 +10,10 @@ import '../../../core/theme/theme_provider.dart';
 import '../../../core/utils/responsive_layout.dart';
 import '../../discover/application/discover_providers.dart';
 import '../../player/application/playback_controller.dart';
+import '../application/difm_providers.dart';
 import '../application/radio_providers.dart';
 import '../application/radio_session.dart';
+import 'difm_station_sheet.dart';
 import 'radio_category_manager_sheet.dart';
 import 'radio_edit_page.dart';
 
@@ -191,6 +193,7 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
 
     final cards = <Widget>[
       if (_categoryId == RadioCategory.allId) _buildRandomCard(colors),
+      if (_categoryId == RadioCategory.allId) _buildDifmCard(colors),
       for (final station in stations) _buildStationCard(colors, station),
       // 已经有电台就不再占一张卡片：「新增电台」收进分类管理弹框里。
       if (data.stations.isEmpty) _buildAddCard(colors),
@@ -221,6 +224,52 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
   /// 真的电台卡。图片随安装包内置（assets/images/radio_random_cover.jpg）。
   static const String _randomCoverAsset =
       'assets/images/radio_random_cover.jpg';
+
+  /// DI.FM 网络电台入口卡片：点开选频道，播放走主播放器。
+  Widget _buildDifmCard(ThemeColors colors) {
+    final currentKey = ref.watch(currentDifmChannelProvider);
+    return _buildCardFrame(
+      colors,
+      child: Material(
+        color: colors.surface,
+        child: InkWell(
+          onTap: () => showDifmStationSheet(context, colors),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: currentKey == null
+                      ? colors.surfaceVariant
+                      : activeChipColor(colors),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.radio,
+                  size: 26,
+                  color: currentKey == null
+                      ? colors.textSecondary
+                      : colors.primary,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                context.tr('DI.FM 网络电台'),
+                style: TextStyle(fontSize: 13, color: colors.textPrimary),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                context.tr('上百个电子音乐频道'),
+                style: TextStyle(fontSize: 11, color: colors.textHint),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _buildRandomCard(ThemeColors colors) {
     final starting =

@@ -32,6 +32,12 @@ final audioHandlerProvider = Provider<MusicAudioHandler>((ref) {
 
 bool _hasPlayableUrl(String? url) => url != null && url.isNotEmpty;
 
+/// DI.FM 直播流：地址由 DI.FM 接口直接给出，不需要插件解析。
+///
+/// 这类歌曲不能走「音质变化清掉地址 → 再找插件解析」和「下载记录优先」的
+/// 逻辑，否则直播流会被当成普通在线歌曲处理掉。
+bool _isPreparedStream(Song song) => song.source == 'difm';
+
 final playbackControllerProvider =
     StateNotifierProvider<PlaybackController, PlaybackState>((ref) {
       var disposed = false;
@@ -1477,6 +1483,7 @@ class PlaybackController extends StateNotifier<PlaybackState> {
       // 旧音质的；必须清掉重新解析，否则会出现「界面显示 320k、实际播的还是
       // 128k 缓存」。音质没变则继续复用地址，避免每次都联网解析。
       if (!isLocal &&
+          !_isPreparedStream(song) &&
           _hasPlayableUrl(urlToPlay) &&
           urlToPlay!.startsWith('http') &&
           song.sourceQuality != quality) {
@@ -1527,7 +1534,7 @@ class PlaybackController extends StateNotifier<PlaybackState> {
       //
       // 文件不存在 → 把记录更新成「文件不存在」，继续往下走音频缓存 / 在线播放；
       // 文件在但放不出来 → 直接报错（带上真实原因与路径），不静默换成在线。
-      if (!isLocal) {
+      if (!isLocal && !_isPreparedStream(song)) {
         final downloadedPath = await _findDownloadedFile(song);
         if (_currentPlayRequestId != requestId) return;
         if (downloadedPath != null) {
