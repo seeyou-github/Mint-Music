@@ -13,8 +13,10 @@ import '../theme/app_font_manager.dart';
 import '../theme/builtin_blur_backgrounds.dart';
 import '../../features/discover/data/hot_board_store.dart';
 import '../../features/player/data/play_progress_store.dart';
+import '../../features/library/data/followed_artist_store.dart';
 import '../../features/library/data/playlist_repository.dart';
 import '../../features/library/data/playlist_store.dart';
+import '../../features/library/domain/models/followed_artist.dart';
 import '../../features/radio/data/radio_cover_cache.dart';
 import '../../features/radio/data/radio_store.dart';
 import '../../features/settings/data/settings_service.dart';
@@ -26,6 +28,7 @@ import '../../features/settings/data/settings_service.dart';
 ///   删除墓碑、导入的字体、电台 / 自定义歌单封面等）
 /// - `config/plugin/`：插件脚本目录
 /// - `playlists.json`：收藏（我的收藏 + 歌单，存在重要库的两张表里）
+/// - `followed_artists.json`：关注的歌手（只有歌手身份 + 歌曲 / 专辑数量）
 /// - `playstats.json`：每首歌的已听进度（同样在重要库里；听歌统计 / 排行
 ///   已移除，老备份里的对应字段还原时忽略）
 ///
@@ -81,6 +84,12 @@ class BackupService {
   /// 老备份包里的 `config/playlists.json` 也照样能还原（见 [_restorePlaylists]）。
   static const String playlistsEntry = 'playlists.json';
 
+  /// 压缩包内的「关注歌手」快照条目名。
+  ///
+  /// 只含歌手身份 + 歌曲 / 专辑数量（以及取消关注的墓碑），老备份没有这一条，
+  /// 还原时保留现有数据。
+  static const String followedArtistsEntry = 'followed_artists.json';
+
   /// 压缩包内的听歌数据条目名。
   ///
   /// 现在只剩「每首歌听到哪」（已听进度）：它是用户长期积累的数据，换设备时
@@ -122,16 +131,23 @@ class BackupService {
     final playlists = await PlaylistRepository().exportAll();
     // 已听进度导出成一份逻辑快照（统计 / 排行已移除）。
     final progress = await PlayProgressStore.exportSnapshot();
+    // 关注歌手只存歌手身份 + 数量，体积很小，但同样作为顶层快照单独打包，
+    // 方便在备份包里直接查看 / 比对。
+    final followedArtists = await const FollowedArtistStore().exportSnapshot();
     // 大 JSON 的序列化也放后台：收藏几千首时 jsonEncode 会在主线程卡上
     // 几十到上百毫秒，以前只有 deflate 被挪进了 isolate。
     final snapshots = await _runInBackground(
       () => <String, List<int>>{
         'playlists': utf8.encode(jsonEncode(playlists)),
         'progress': utf8.encode(jsonEncode(progress)),
+        'followedArtists': utf8.encode(
+          jsonEncode(followedArtists.map((a) => a.toJson()).toList()),
+        ),
       },
     );
     final playlistBytes = snapshots['playlists']!;
     final progressBytes = snapshots['progress']!;
+    final followedArtistsBytes = snapshots['followedArtists']!;
 
     // 打包放到后台 isolate：deflate 在整个配置目录（字体、插件脚本、
     // 封面图）上跑几百毫秒到数秒，放主线程会让界面卡住。
@@ -146,6 +162,7 @@ class BackupService {
       files: [
         _BackupFileEntry(playlistsEntry, playlistBytes),
         _BackupFileEntry(playStatsEntry, progressBytes),
+        _BackupFileEntry(followedArtistsEntry, followedArtistsBytes),
       ],
     );
     return _runInBackground(() => _encodeBackup(job));
@@ -233,7 +250,37 @@ class BackupService {
     //    刚还原的 settings.json 里，只有老备份的 `hotboards.json` 才需要这一步。
     await _restoreHotBoards(entries);
     await _restorePlaylists(entries);
+    await _restoreFollowedArtists(entries);
     await _restorePlayStats(entries);
+  }
+
+  /// 还原「关注歌手」。老备份没有这一条时保持现有数据不动。
+  static Future<void> _restoreFollowedArtists(
+    List<_RestoreEntry> entries,
+  ) async {
+    _RestoreEntry? entry;
+    for (final file in entries) {
+      if (file.bytes != null && file.name == followedArtistsEntry) {
+        entry = file;
+        break;
+      }
+    }
+    if (entry == null) return;
+    try {
+      final decoded = await _runInBackground(
+        () => jsonDecode(utf8.decode(entry!.bytes!)),
+      );
+      if (decoded is! List) return;
+      final artists = [
+        for (final item in decoded)
+          if (item is Map)
+            FollowedArtist.fromJson(item.map((k, v) => MapEntry('$k', v))),
+      ];
+      await const FollowedArtistStore().importSnapshot(artists);
+      debugPrint('[BackupService] 已还原 ${artists.length} 条关注歌手记录');
+    } catch (e) {
+      debugPrint('[BackupService] 还原关注歌手失败: $e');
+    }
   }
 
   /// 还原备份包里的已听进度（老备份里的统计 / 排行字段忽略）。
@@ -455,10 +502,7 @@ class BackupService {
 
 /// 是否是单纯的文件名（不含目录、不是 `.` / `..`）。
 bool _isPlainFileName(String name) =>
-    name.isNotEmpty &&
-    name != '.' &&
-    name != '..' &&
-    p.basename(name) == name;
+    name.isNotEmpty && name != '.' && name != '..' && p.basename(name) == name;
 
 Future<void> _deleteFileQuietly(File file) async {
   try {
@@ -568,7 +612,8 @@ void _addDirectorySync(
   archive.addFile(ArchiveFile.directory('$entryName/'));
   for (final entity in dir.listSync(recursive: true, followLinks: false)) {
     if (skipPath != null &&
-        (p.equals(skipPath, entity.path) || p.isWithin(skipPath, entity.path))) {
+        (p.equals(skipPath, entity.path) ||
+            p.isWithin(skipPath, entity.path))) {
       continue;
     }
     final relative = p

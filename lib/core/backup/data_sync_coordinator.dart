@@ -7,21 +7,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../features/blacklist/application/blacklist_providers.dart';
+import '../../features/library/application/followed_artist_providers.dart';
 import '../../features/player/application/play_progress_providers.dart';
 import '../../features/radio/application/radio_providers.dart';
 import '../../features/settings/application/settings_providers.dart';
 import '../platform/app_paths.dart';
 import 'delayed_sync.dart';
 import 'extras_sync_service.dart';
+import 'followed_artist_sync_service.dart';
 import 'progress_sync_service.dart';
 import 'sync_timeout.dart';
 import 'webdav_service.dart';
 
-/// 附加数据（黑名单 / 电台）与播放进度的同步编排。
+/// 附加数据（黑名单 / 电台）、关注歌手与播放进度的同步编排。
 ///
-/// 三份数据共用同一个 WebDAV 账号，但各自走独立的内容寻址快照：
+/// 四份数据共用同一个 WebDAV 账号，但各自走独立的内容寻址快照：
 /// * 歌单：原有 [PlaylistSyncService]，不在这里改；
 /// * 附加数据：[ExtrasSyncService]；
+/// * 关注歌手：[FollowedArtistSyncService]（与设置写盘一起延迟触发）；
 /// * 播放进度：[ProgressSyncService]。
 ///
 /// 触发来源：
@@ -118,6 +121,10 @@ class DataSyncCoordinator {
       op.attachDiagnosis(() => webdav.diagnosis);
       final changed = await op.run(ExtrasSyncService.pullAndMerge(webdav));
       if (changed.changed) await _reloadExtras(container, changed);
+      final artistsChanged = await op.run(
+        FollowedArtistSyncService.pullAndMerge(webdav),
+      );
+      if (artistsChanged) await _reloadFollowedArtists(container);
     } catch (e) {
       debugPrint('[DataSync] 附加数据自动同步失败: $e');
     } finally {
@@ -142,6 +149,12 @@ class DataSyncCoordinator {
       final extrasChanged = await ExtrasSyncService.pullAndMerge(webdav);
       if (extrasChanged.changed && container != null) {
         await _reloadExtras(container, extrasChanged);
+      }
+      final artistsChanged = await FollowedArtistSyncService.pullAndMerge(
+        webdav,
+      );
+      if (artistsChanged && container != null) {
+        await _reloadFollowedArtists(container);
       }
       if (container != null) {
         // 正在播放的进度可能还在延迟写队列里，先落盘再合并。
@@ -181,6 +194,10 @@ class DataSyncCoordinator {
         if (extrasChanged.changed) {
           await _reloadExtras(container, extrasChanged);
         }
+        final artistsChanged = await FollowedArtistSyncService.pullAndMerge(
+          webdav,
+        );
+        if (artistsChanged) await _reloadFollowedArtists(container);
         await container.read(playProgressStoreProvider).flush();
         final progressChanged = await ProgressSyncService.pullAndMerge(webdav);
         _lastProgressPush = DateTime.now();
@@ -372,6 +389,16 @@ class DataSyncCoordinator {
   }
 
   // ------------------------------------------------------------ 内部
+
+  static Future<void> _reloadFollowedArtists(
+    ProviderContainer container,
+  ) async {
+    try {
+      await container.read(followedArtistsProvider.notifier).reload();
+    } catch (e) {
+      debugPrint('[DataSync] 重读关注歌手失败: $e');
+    }
+  }
 
   static Future<void> _reloadExtras(
     ProviderContainer container,

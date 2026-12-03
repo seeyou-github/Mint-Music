@@ -4,6 +4,7 @@ abstract class AppRoutes {
   static const String home = '/';
   static const String discover = '/discover';
   static const String library = '/library';
+  static const String followedArtists = '/library/followed-artists';
   static const String local = '/local';
   static const String mine = '/mine';
   static const String download = '/download';

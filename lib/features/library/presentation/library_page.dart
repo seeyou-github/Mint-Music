@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../core/constants/app_routes.dart';
 import '../../../core/l10n/l10n.dart';
 import '../../../core/theme/app_surface.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -16,7 +17,9 @@ import '../../../shared/widgets/cover_badge.dart';
 import '../../../shared/widgets/music_cover_image.dart';
 import '../../../shared/widgets/playlist_manager.dart';
 import '../../../shared/widgets/playlist_sync_button.dart';
+import '../application/followed_artist_providers.dart';
 import '../application/playlist_providers.dart';
+import '../presentation/followed_artists_page.dart';
 import '../../player/application/playback_context.dart';
 import '../../player/application/playback_controller.dart';
 import '../domain/models/playlist.dart' as local_playlist;
@@ -31,6 +34,9 @@ class LibraryPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = ref.watch(themeColorsProvider);
     final playlistsAsync = ref.watch(playlistsProvider);
+    // 关注人数要跟着歌手主页的关注操作实时变化。
+    final followedCount =
+        ref.watch(followedArtistsProvider).valueOrNull?.length ?? 0;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -46,7 +52,13 @@ class LibraryPage extends ConsumerWidget {
               child: playlistsAsync.when(
                 data: (playlists) => playlists.isEmpty
                     ? _buildEmptyState(context, colors)
-                    : _buildPlaylistGrid(context, colors, playlists, ref),
+                    : _buildPlaylistGrid(
+                        context,
+                        colors,
+                        playlists,
+                        ref,
+                        followedCount,
+                      ),
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (e, _) => Center(
                   child: Text(
@@ -205,11 +217,7 @@ class LibraryPage extends ConsumerWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.library_music,
-            size: 64,
-            color: colors.textHint,
-          ),
+          Icon(Icons.library_music, size: 64, color: colors.textHint),
           const SizedBox(height: AppSpacing.md),
           Text(
             context.tr('还没有歌单'),
@@ -218,10 +226,7 @@ class LibraryPage extends ConsumerWidget {
           const SizedBox(height: AppSpacing.sm),
           Text(
             context.tr('点击上方"新建歌单"开始创建'),
-            style: TextStyle(
-              fontSize: 13,
-              color: colors.textHint,
-            ),
+            style: TextStyle(fontSize: 13, color: colors.textHint),
           ),
         ],
       ),
@@ -233,6 +238,7 @@ class LibraryPage extends ConsumerWidget {
     ThemeColors colors,
     List<local_playlist.Playlist> playlists,
     WidgetRef ref,
+    int followedCount,
   ) {
     final isTablet = ResponsiveLayout.isTablet(context);
     final crossAxisCount = ResponsiveLayout.gridCrossAxisCount(context);
@@ -252,13 +258,88 @@ class LibraryPage extends ConsumerWidget {
         crossAxisSpacing: isTablet ? 16 : AppSpacing.md,
         mainAxisSpacing: isTablet ? 16 : AppSpacing.md,
       ),
-      itemCount: playlists.length,
+      // 第 0 格固定给「我的收藏」，紧挨着的第 1 格是「关注歌手」，
+      // 两格都不参与删除 / 排序，剩下的才是用户歌单。
+      itemCount: playlists.length + 1,
       addAutomaticKeepAlives: false,
       addRepaintBoundaries: true,
       itemBuilder: (context, index) {
-        final playlist = playlists[index];
+        if (index == 0) {
+          return _buildFollowedArtistsCard(context, colors, followedCount);
+        }
+        final playlist = playlists[index - 1];
         return _buildPlaylistCard(context, colors, playlist, index, ref);
       },
+    );
+  }
+
+  /// 「关注歌手」入口：位置固定在「我的收藏」右边，不提供删除入口。
+  Widget _buildFollowedArtistsCard(
+    BuildContext context,
+    ThemeColors colors,
+    int followedCount,
+  ) {
+    return GestureDetector(
+      onTap: () => context.push(AppRoutes.followedArtists),
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.asset(
+                    FollowedArtistsPage.coverAsset,
+                    fit: BoxFit.cover,
+                  ),
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: CoverBadge(
+                      label: context.tr('固定'),
+                      color: const Color(0xFFB07CFF),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr('关注歌手'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    context.tr('$followedCount 位歌手'),
+                    style: TextStyle(fontSize: 11, color: colors.textSecondary),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  _PlaylistAction(
+                    icon: Icons.arrow_forward,
+                    label: context.tr('查看'),
+                    color: colors.primary,
+                    onTap: () => context.push(AppRoutes.followedArtists),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

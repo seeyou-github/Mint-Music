@@ -18,7 +18,9 @@ import '../../../shared/widgets/page_bar.dart';
 import '../../../shared/widgets/music_cover_image.dart';
 import '../../../shared/widgets/song_action_sheet.dart';
 import '../../../shared/widgets/song_list_item.dart';
+import '../../library/application/followed_artist_providers.dart';
 import '../../library/application/playlist_providers.dart';
+import '../../library/domain/models/followed_artist.dart';
 import '../../library/domain/models/recently_played.dart';
 import '../../player/application/playback_context.dart';
 import '../../player/application/mini_player_visibility.dart';
@@ -73,6 +75,9 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
 
   /// 正在为某一页补齐数据。
   bool _pagingLoading = false;
+
+  /// 正在关注（拉专辑数量 / 落盘），按钮显示转圈动画。
+  bool _following = false;
 
   /// 补齐一页时最多再续拉几页。
   ///
@@ -288,11 +293,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   Future<CollectionDetail> _fetch(int page) {
     return ref
         .read(musicSourceManagerProvider)
-        .getCollectionDetail(
-          widget.collection,
-          page: page,
-          order: _sort.id,
-        );
+        .getCollectionDetail(widget.collection, page: page, order: _sort.id);
   }
 
   /// 切换排序：重置分页并重新拉第一页。
@@ -383,6 +384,57 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     setState(() => _favoriting = false);
   }
 
+  /// 关注 / 取消关注当前歌手。
+  ///
+  /// 只存歌手身份 + 歌曲 / 专辑数量，不拉取也不保存歌曲与专辑明细；
+  /// 专辑数量优先用「作者介绍」里的 `albumCount`，拿不到再取专辑列表首页的总数。
+  Future<void> _toggleFollow() async {
+    if (_following) return;
+    final item = _item ?? widget.collection;
+    final id = FollowedArtist.buildId(item.source, item.id);
+    final notifier = ref.read(followedArtistsProvider.notifier);
+    if (notifier.isFollowed(id)) {
+      await notifier.unfollow(id);
+      if (mounted) _toast(context.tr('已取消关注'));
+      return;
+    }
+
+    setState(() => _following = true);
+    try {
+      final manager = ref.read(musicSourceManagerProvider);
+      var albumCount = 0;
+      if (_caps.info) {
+        final intro = await manager.getArtistInfo(item);
+        albumCount = intro?.albumCount ?? 0;
+      }
+      if (albumCount == 0 && _caps.albumList) {
+        final albums = await manager.getArtistAlbums(item, page: 1);
+        albumCount = albums.total ?? albums.items.length;
+      }
+      final songCount = item.worksNum > 0
+          ? item.worksNum
+          : (_total ?? _songs.length);
+      await notifier.follow(
+        FollowedArtist(
+          id: id,
+          artistId: item.id,
+          name: item.title,
+          source: item.source,
+          coverUrl: item.coverUrl ?? '',
+          songCount: songCount,
+          albumCount: albumCount,
+          raw: item.raw,
+        ),
+      );
+      if (mounted) _toast(context.tr('已关注'));
+    } catch (e) {
+      debugPrint('[CollectionDetailPage] 关注歌手失败: $e');
+      if (mounted) _toast(context.tr('关注失败：${_messageOf(e)}'));
+    } finally {
+      if (mounted) setState(() => _following = false);
+    }
+  }
+
   /// 收藏前把其余歌曲页全部取回来：收藏里存的是完整专辑 / 作者作品。
   ///
   /// 已加载的歌曲直接用，只补取缓冲区前面缺的页和 [_page] 之后的页，
@@ -440,7 +492,8 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
           ? 1.0
           : duplicates / detail.songs.length;
       // 相邻两页返回完全同一批 id：服务端忽略了 page，页码其实没推进。
-      final pageNotAdvanced = previousPageIds.isNotEmpty &&
+      final pageNotAdvanced =
+          previousPageIds.isNotEmpty &&
           pageIds.isNotEmpty &&
           pageIds.length == previousPageIds.length &&
           pageIds.every((id) => previousPageIds.contains(id));
@@ -472,6 +525,11 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     final favoriteName = item.favoriteName;
     final favorited = (ref.watch(playlistsProvider).valueOrNull ?? const [])
         .any((p) => p.name == favoriteName);
+    final followed =
+        _isArtist &&
+        (ref.watch(followedArtistsProvider).valueOrNull ?? const []).any(
+          (a) => a.id == FollowedArtist.buildId(item.source, item.id),
+        );
     // Android 上播放栏浮在页面内容之上：整块内容抬高，列表最后一行不被压住。
     // 抬高后分页条不再自己让位，避免出现双份空白。
     final miniPlayerInset =
@@ -488,7 +546,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
           top: false,
           child: Column(
             children: [
-              _buildHeader(colors, item, favorited),
+              _buildHeader(colors, item, favorited, followed),
               Expanded(
                 child: Padding(
                   padding: EdgeInsets.only(bottom: miniPlayerInset),
@@ -566,6 +624,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     ThemeColors colors,
     SearchCollection item,
     bool favorited,
+    bool followed,
   ) {
     final songs = _songs;
     return Container(
@@ -672,7 +731,9 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                       const SizedBox(width: AppSpacing.sm),
                       _actionChip(
                         colors,
-                        icon: favorited ? Icons.favorite : Icons.favorite_border,
+                        icon: favorited
+                            ? Icons.favorite
+                            : Icons.favorite_border,
                         label: _favoriting
                             ? context.tr('收藏中...')
                             : favorited
@@ -681,6 +742,23 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                         loading: _favoriting,
                         onTap: () => unawaited(_toggleFavorite()),
                       ),
+                      // 关注按钮紧跟在收藏右边，只在歌手主页出现。
+                      if (_isArtist) ...[
+                        const SizedBox(width: AppSpacing.sm),
+                        _actionChip(
+                          colors,
+                          icon: followed
+                              ? Icons.how_to_reg
+                              : Icons.person_add_alt_1_outlined,
+                          label: _following
+                              ? context.tr('关注中...')
+                              : followed
+                              ? context.tr('已关注')
+                              : context.tr('关注'),
+                          loading: _following,
+                          onTap: () => unawaited(_toggleFollow()),
+                        ),
+                      ],
                       // 作者页才有：作品排序 + 专辑列表。插件没声明对应能力时置灰。
                       if (_isArtist) ...[
                         const SizedBox(width: AppSpacing.sm),
@@ -825,9 +903,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     }
     if (!mounted) return;
     if (intro == null || intro.isEmpty) {
-      _toast(
-        error == null ? context.tr('该音源没有提供作者介绍') : _messageOf(error),
-      );
+      _toast(error == null ? context.tr('该音源没有提供作者介绍') : _messageOf(error));
       return;
     }
     await showArtistIntroSheet(
