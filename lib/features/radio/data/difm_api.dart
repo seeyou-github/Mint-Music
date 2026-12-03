@@ -190,6 +190,7 @@ class DifmApi {
             seconds: (double.tryParse('${item['length'] ?? 0}') ?? 0).round(),
           ),
           url: url,
+          coverUrl: _imageUrl(item['images']),
         ),
       );
     }
@@ -296,27 +297,17 @@ class DifmChannel {
   /// DI.FM 自己的频道分类 id，可用于分组 / 搜索关键词。
   final List<int> categoryIds;
 
-  static String _normalizeCover(Object? raw) {
-    var value = '$raw'.trim();
-    final template = value.indexOf('{');
-    if (template > 0) value = value.substring(0, template);
-    if (value.startsWith('//')) return 'https:$value';
-    if (value.startsWith('http://')) return 'https://${value.substring(7)}';
-    return value;
-  }
-
   factory DifmChannel.fromJson(Map<String, dynamic> json) {
-    final images = json['images'];
-    final cover = images is Map
-        ? (images['square'] ?? images['default'] ?? images['compact'])
-        : null;
+    final cover = _imageUrl(json['images']);
     final rawCategories = json['channel_filter_ids'];
     return DifmChannel(
       id: int.tryParse('${json['id'] ?? ''}') ?? 0,
       key: '${json['key'] ?? ''}',
       name: '${json['name'] ?? ''}',
       description: '${json['description_short'] ?? json['description'] ?? ''}',
-      coverUrl: _normalizeCover(cover ?? json['asset_url']),
+      coverUrl: cover.isNotEmpty
+          ? cover
+          : _normalizeImageUrl(json['asset_url']),
       categoryIds: rawCategories is List
           ? rawCategories
                 .map((e) => int.tryParse('$e'))
@@ -343,6 +334,7 @@ class DifmPlayableTrack {
     required this.title,
     required this.duration,
     required this.url,
+    this.coverUrl = '',
   });
 
   final int id;
@@ -350,6 +342,11 @@ class DifmPlayableTrack {
   final String title;
   final Duration duration;
   final String url;
+
+  /// 这首曲目自己的封面（DI.FM 的曲库封面）。
+  ///
+  /// 接口不保证每首都给图，取不到时为空字符串，调用方应退回频道封面。
+  final String coverUrl;
 
   String get display => [artist, title].where((e) => e.isNotEmpty).join(' - ');
 }
@@ -421,6 +418,30 @@ class DifmTrack {
       ),
     );
   }
+}
+
+/// 把接口给的图片地址规范化成可直接加载的 https 地址。
+///
+/// CDN 返回的是带 `{?size,height,width,quality,pad}` 模板参数的地址，
+/// 原样请求会 404，必须把模板部分截掉。
+String _normalizeImageUrl(Object? raw) {
+  var value = '$raw'.trim();
+  final template = value.indexOf('{');
+  if (template > 0) value = value.substring(0, template);
+  if (value.startsWith('//')) return 'https:$value';
+  if (value.startsWith('http://')) return 'https://${value.substring(7)}';
+  return value;
+}
+
+/// 从 `images` 对象里挑一张可用的封面（方形优先）。
+///
+/// 频道和曲目用的是同一套结构，所以抽出来共用；没有图片时返回空字符串，
+/// 由调用方决定兜底（曲目兜底到频道封面）。
+String _imageUrl(Object? images) {
+  if (images is! Map) return '';
+  return _normalizeImageUrl(
+    images['square'] ?? images['default'] ?? images['compact'],
+  );
 }
 
 class DifmException implements Exception {

@@ -159,6 +159,8 @@ const kQualityDisplayName = <String, String>{
   'hires': '高清臻音',
   'atmos': '沉浸环绕声',
   'master': '超清母带',
+  // DI.FM 等网络电台：音质由电台决定，不能选档位，下载时固定标这一项。
+  'difm': '电台原音质',
 };
 
 const kQualityDescription = <String, String>{

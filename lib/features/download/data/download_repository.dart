@@ -429,7 +429,18 @@ class DownloadRepository {
     String? url,
     String quality = '320k',
     int priority = 0,
+    String? extension,
   }) async {
+    // DI.FM 这类「预解析直链」音源：播放地址就是下载地址，音质由电台决定，
+    // 没有音源插件可以问，也不能走音质校验（否则会被判成 UNSUPPORTED_QUALITY）。
+    // 音频是 MP4 容器里的 AAC，扩展名固定 .m4a，不能落到默认的 .mp3。
+    final isPreparedStream = song.source == 'difm';
+    final effectiveQuality = isPreparedStream ? 'difm' : quality;
+    final effectiveUrl = isPreparedStream
+        ? (song.sourceUrl ?? '')
+        : (url ?? '');
+    final effectiveExtension = isPreparedStream ? 'm4a' : extension;
+
     // 首次下载时 provider 的异步初始化可能尚未完成，先确保下载目录已就绪，
     // 避免任务路径落到默认目录（Windows 上会变成 <盘符>:\storage\...）。
     await _ensureInitialized();
@@ -453,7 +464,9 @@ class DownloadRepository {
     final supportedQualities =
         _qualityValidator?.call(song) ??
         (song.isLocal ? <String>[] : ['128k', '320k', 'flac']);
-    if (!song.isLocal && !supportedQualities.contains(quality)) {
+    if (!song.isLocal &&
+        !isPreparedStream &&
+        !supportedQualities.contains(quality)) {
       throw Exception('UNSUPPORTED_QUALITY:$quality');
     }
 
@@ -462,7 +475,8 @@ class DownloadRepository {
       downloadDir: _downloadDir,
       title: song.title,
       artist: song.artist,
-      quality: quality,
+      quality: effectiveQuality,
+      extension: effectiveExtension,
     );
 
     // 重复检测（照搬 CeruMusic 逻辑）
@@ -487,8 +501,8 @@ class DownloadRepository {
     final task = DownloadTask(
       id: DownloadTask.generateId(),
       song: song,
-      url: url ?? '',
-      quality: quality,
+      url: effectiveUrl,
+      quality: effectiveQuality,
       filePath: filePath,
       priority: priority,
       createdAt: DateTime.now().millisecondsSinceEpoch,

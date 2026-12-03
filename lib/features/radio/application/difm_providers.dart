@@ -243,7 +243,8 @@ class DifmPlaybackController extends Notifier<void> {
     final live = ref.read(difmNowPlayingProvider).valueOrNull?[channel.key];
     // 封面优先用已永久缓存的本地文件，避免播放页再去请求 CDN。
     final cachedCover = ref.read(difmSelectionProvider)?.coverPath?.trim();
-    final cover = (cachedCover == null || cachedCover.isEmpty)
+    // 频道封面：曲目自己没有封面时用它兜底。
+    final channelCover = (cachedCover == null || cachedCover.isEmpty)
         ? channel.coverUrl
         : cachedCover;
     return tracks
@@ -256,7 +257,8 @@ class DifmPlaybackController extends Notifier<void> {
             artist: track.artist.isNotEmpty ? track.artist : 'DI.FM',
             album: 'DI.FM 网络电台',
             duration: track.duration.inSeconds,
-            coverUrl: cover,
+            // 曲目封面优先，接口没给图时退回频道封面。
+            coverUrl: track.coverUrl.isNotEmpty ? track.coverUrl : channelCover,
             sourceUrl: track.url,
             sourceQuality: quality,
             source: 'difm',

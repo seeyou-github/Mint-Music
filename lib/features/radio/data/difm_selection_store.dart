@@ -99,7 +99,7 @@ class DifmSelectionStore {
       final fixed = selection.copyWith(
         coverPath: resolvedPath,
         clearCoverPath: resolvedPath == null,
-        coverUrl: resolvedUrl ?? '',
+        coverUrl: resolvedUrl,
       );
       await save(fixed);
       return fixed;

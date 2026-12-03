@@ -252,6 +252,12 @@ class SongActionSheet extends ConsumerStatefulWidget {
   ///
   /// 播放页顶部的下载按钮直接调用这个（不经过 ActionSheet）。
   static void showDownloadQualityPicker(BuildContext context, Song song) {
+    // DI.FM 电台歌曲是预解析好的签名直链：没有音质档位可选，也不该让用户
+    // 误以为能选 320K，直接按当前播放地址下载。
+    if (song.source == 'difm') {
+      startDirectDownload(context, song);
+      return;
+    }
     final container = ProviderScope.containerOf(context);
     final manager = container.read(musicSourceManagerProvider);
     // 弹层底色 / 文字跟随主题：原来写死深色块 + 白字，浅色主题下和整体不一致。
@@ -447,6 +453,48 @@ class SongActionSheet extends ConsumerStatefulWidget {
         SnackBar(
           content: Text(uiContext.tr('下载失败: $e')),
           backgroundColor: Colors.red,
+        ),
+        duration: const Duration(seconds: 3),
+      );
+    }
+  }
+
+  /// 按当前播放地址直接下载（DI.FM 等预解析直链音源）。
+  ///
+  /// 这类音源的地址就是签名直链，音质由电台决定，所以跳过音质选择弹层。
+  /// 调用方负责先关闭自己所在的弹层（这里的 context 需要仍然有效）。
+  static Future<void> startDirectDownload(
+    BuildContext context,
+    Song song,
+  ) async {
+    final url = song.sourceUrl?.trim() ?? '';
+    final messenger = ScaffoldMessenger.of(context);
+    if (url.isEmpty) {
+      _showTransientSnack(
+        messenger,
+        SnackBar(
+          content: Text(messenger.context.tr('当前没有可下载的播放地址')),
+          backgroundColor: Colors.orange,
+        ),
+        duration: const Duration(seconds: 3),
+      );
+      return;
+    }
+    final container = ProviderScope.containerOf(context);
+    final uiContext = messenger.context;
+    try {
+      final repo = container.read(downloadRepositoryProvider);
+      await repo.addTask(song: song, url: url);
+    } catch (e) {
+      // 「已下载完成 / 正在下载」是正常提示，不用套「下载失败」。
+      final raw = e.toString().replaceFirst('Exception: ', '');
+      final known = raw.contains('歌曲已下载完成') || raw.contains('歌曲正在下载中');
+      if (!uiContext.mounted) return;
+      _showTransientSnack(
+        messenger,
+        SnackBar(
+          content: Text(known ? uiContext.tr(raw) : uiContext.tr('下载失败: $e')),
+          backgroundColor: known ? Colors.orange : Colors.red,
         ),
         duration: const Duration(seconds: 3),
       );
@@ -1897,6 +1945,14 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
   }
 
   void _download() {
+    final song = widget.song;
+    if (song.source == 'difm') {
+      // 电台歌曲不选音质：先关掉动作面板，再按当前地址直接下载。
+      final navContext = Navigator.of(context, rootNavigator: true).context;
+      if (mounted) Navigator.pop(context);
+      SongActionSheet.startDirectDownload(navContext, song);
+      return;
+    }
     _showQualityDialog();
   }
 
