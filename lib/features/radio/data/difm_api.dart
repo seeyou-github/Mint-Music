@@ -5,6 +5,7 @@ import '../../../core/network/music_api_service.dart';
 /// 这些接口是网页播放器自己使用的接口，并非官方开放 API，字段可能变动。
 /// 三个接口都不需要登录：
 /// * `GET /v1/di/channels`：全部频道（名称、简介、封面、分类 id）。
+/// * `GET /v1/di/channel_filters`：频道分类（Trance / House / Techno…）。
 /// * `GET /v1/di/currently_playing`：所有频道当前正在播放的曲目。
 /// * `GET /v1/di/listen/{quality}/{key}`：某个频道的免费流服务器列表。
 class DifmApi {
@@ -52,6 +53,20 @@ class DifmApi {
       result[key] = DifmTrack.fromJson(Map<String, dynamic>.from(track));
     }
     return result;
+  }
+
+  /// 频道分类。接口里带 `meta: true` 的是 Popular / New 这类元分类，
+  /// 选频道时用普通流派分类就够了。
+  Future<List<DifmCategory>> channelCategories() async {
+    final response = await _api.get('$_baseUrl/channel_filters');
+    if (response.statusCode != 200) return const [];
+    final data = response.data;
+    if (data is! List) return const [];
+    return data
+        .whereType<Map>()
+        .map((e) => DifmCategory.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.key.isNotEmpty && e.name.isNotEmpty && !e.meta)
+        .toList(growable: false);
   }
 
   /// 免费流服务器列表。
@@ -141,6 +156,40 @@ class DifmChannel {
                 .whereType<int>()
                 .toList(growable: false)
           : const [],
+    );
+  }
+}
+
+/// 频道分类（如 Trance、House、Techno）。
+class DifmCategory {
+  const DifmCategory({
+    required this.id,
+    required this.key,
+    required this.name,
+    required this.meta,
+    required this.channelIds,
+  });
+
+  final int id;
+  final String key;
+  final String name;
+  final bool meta;
+  final Set<int> channelIds;
+
+  factory DifmCategory.fromJson(Map<String, dynamic> json) {
+    final channels = json['channels'];
+    return DifmCategory(
+      id: int.tryParse('${json['id'] ?? ''}') ?? 0,
+      key: '${json['key'] ?? ''}',
+      name: '${json['name'] ?? ''}',
+      meta: json['meta'] == true,
+      channelIds: channels is List
+          ? channels
+                .whereType<Map>()
+                .map((e) => int.tryParse('${e['id'] ?? ''}'))
+                .whereType<int>()
+                .toSet()
+          : <int>{},
     );
   }
 }

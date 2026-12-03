@@ -1,18 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../player/application/playback_context.dart';
 import '../../player/application/playback_controller.dart';
 import '../../player/domain/models/song.dart';
 import '../data/difm_api.dart';
+import '../data/difm_selection_store.dart';
+import '../data/radio_cover_cache.dart';
 
 export '../data/difm_api.dart'
-    show DifmApi, DifmChannel, DifmException, DifmTrack;
+    show DifmApi, DifmCategory, DifmChannel, DifmException, DifmTrack;
+export '../data/difm_selection_store.dart' show DifmSelection;
 
 final difmApiProvider = Provider<DifmApi>((ref) => DifmApi());
 
 /// DI.FM 的全部频道（约 119 个，含封面与简介）。
 final difmChannelsProvider = FutureProvider<List<DifmChannel>>((ref) async {
   return ref.read(difmApiProvider).channels();
+});
+
+/// 频道分类，用于选择弹层里的分类筛选。
+final difmCategoriesProvider = FutureProvider<List<DifmCategory>>((ref) async {
+  return ref.read(difmApiProvider).channelCategories();
 });
 
 /// 所有频道的当前播放曲目。
@@ -30,6 +40,16 @@ final difmStreamUrlProvider = FutureProvider.family<String, String>((
   return ref.read(difmApiProvider).streamUrl(key);
 });
 
+/// 用户上次选中的 DI.FM 频道（含永久保存的封面）。
+final difmSelectionStoreProvider = Provider<DifmSelectionStore>((ref) {
+  return DifmSelectionStore();
+});
+
+final difmSelectionProvider =
+    NotifierProvider<DifmSelectionController, DifmSelection?>(
+      DifmSelectionController.new,
+    );
+
 /// 正在播放的 DI.FM 频道 key（仅用于界面高亮，不控制播放器）。
 final currentDifmChannelProvider = Provider<String?>((ref) {
   final id = ref.watch(
@@ -41,6 +61,68 @@ final currentDifmChannelProvider = Provider<String?>((ref) {
 
 const String _songIdPrefix = 'difm:';
 
+/// 用户选中的频道：持久化 + 封面永久缓存。
+class DifmSelectionController extends Notifier<DifmSelection?> {
+  bool _loaded = false;
+  bool _userChanged = false;
+
+  @override
+  DifmSelection? build() {
+    if (!_loaded) unawaited(_load());
+    return null;
+  }
+
+  Future<void> _load() async {
+    final selection = await ref.read(difmSelectionStoreProvider).load();
+    _loaded = true;
+    // 用户在读盘完成前就选了频道：以用户的最新选择为准。
+    if (!_userChanged && selection != null) state = selection;
+  }
+
+  /// 切换频道。返回封面是否已经成功缓存到本地。
+  Future<bool> selectChannel(DifmChannel channel) async {
+    _userChanged = true;
+    final selection = DifmSelection(
+      channelKey: channel.key,
+      channelName: channel.name,
+      coverUrl: channel.coverUrl,
+    );
+    state = selection;
+    await ref.read(difmSelectionStoreProvider).save(selection);
+    return _cacheCover(selection);
+  }
+
+  /// 封面没取到时重试（例如网络恢复后）。
+  Future<bool> retryCover() async {
+    final selection = state;
+    if (selection == null || selection.coverUrl.isEmpty) return false;
+    return _cacheCover(selection);
+  }
+
+  /// 用户手动上传封面：同样落到配置目录永久保存。
+  Future<void> setManualCover(String localPath) async {
+    _userChanged = true;
+    final selection = state;
+    if (selection == null || localPath.trim().isEmpty) return;
+    final cached = await RadioCoverCache.cache(localPath);
+    if (cached == null) return;
+    final updated = selection.copyWith(coverPath: cached);
+    state = updated;
+    await ref.read(difmSelectionStoreProvider).save(updated);
+  }
+
+  Future<bool> _cacheCover(DifmSelection selection) async {
+    _userChanged = true;
+    if (selection.coverUrl.isEmpty) return false;
+    final cached = await RadioCoverCache.cache(selection.coverUrl);
+    if (cached == null) return false;
+    final updated = selection.copyWith(coverPath: cached);
+    state = updated;
+    await ref.read(difmSelectionStoreProvider).save(updated);
+    return true;
+  }
+}
+
 /// DI.FM 频道的播放入口。
 ///
 /// 频道是直播流，没有「上一首 / 下一首」的概念，所以每次点频道都用一个
@@ -49,10 +131,27 @@ class DifmPlaybackController extends Notifier<void> {
   @override
   void build() {}
 
-  /// 播放一个频道。返回是否成功发起播放。
   Future<bool> play(DifmChannel channel) async {
-    final api = ref.read(difmApiProvider);
-    final url = await api.streamUrl(channel.key);
+    final url = await ref.read(difmApiProvider).streamUrl(channel.key);
+    return _play(channel, url);
+  }
+
+  /// 播放当前选中的频道（卡片下次直接点时使用）。
+  Future<bool> playSelected() async {
+    final selection = ref.read(difmSelectionProvider);
+    if (selection == null || selection.channelKey.isEmpty) return false;
+    final channel = DifmChannel(
+      id: 0,
+      key: selection.channelKey,
+      name: selection.channelName,
+      description: '',
+      coverUrl: selection.coverUrl,
+      categoryIds: const [],
+    );
+    return play(channel);
+  }
+
+  Future<bool> _play(DifmChannel channel, String url) async {
     if (url.isEmpty) return false;
 
     final tracks = ref.read(difmNowPlayingProvider).valueOrNull;

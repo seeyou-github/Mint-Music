@@ -8,6 +8,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_surface.dart';
 import '../../../core/theme/theme_provider.dart';
 import '../../../core/utils/responsive_layout.dart';
+import '../../../shared/services/image_picker_service.dart';
 import '../../discover/application/discover_providers.dart';
 import '../../player/application/playback_controller.dart';
 import '../application/difm_providers.dart';
@@ -225,50 +226,173 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
   static const String _randomCoverAsset =
       'assets/images/radio_random_cover.jpg';
 
-  /// DI.FM 网络电台入口卡片：点开选频道，播放走主播放器。
+  /// DI.FM 默认封面（随包内置）。
+  static const String _difmDefaultCover =
+      'assets/images/difm_default_cover.jpg';
+
+  /// DI.FM 电台卡片：显示已选频道封面，点卡片播放，点右下角 / 更多切换频道。
   Widget _buildDifmCard(ThemeColors colors) {
+    final selection = ref.watch(difmSelectionProvider);
     final currentKey = ref.watch(currentDifmChannelProvider);
+    final cover = selection?.displayCover.trim() ?? '';
+    final playing = currentKey != null;
+
+    Widget coverImage() {
+      if (cover.isEmpty)
+        return Image.asset(_difmDefaultCover, fit: BoxFit.cover);
+      if (cover.startsWith('http://') || cover.startsWith('https://')) {
+        return Image.network(
+          cover,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) =>
+              Image.asset(_difmDefaultCover, fit: BoxFit.cover),
+        );
+      }
+      return Image.file(
+        File(cover),
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) =>
+            Image.asset(_difmDefaultCover, fit: BoxFit.cover),
+      );
+    }
+
     return _buildCardFrame(
       colors,
       child: Material(
         color: colors.surface,
         child: InkWell(
-          onTap: () => showDifmStationSheet(context, colors),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+          onTap: selection == null
+              ? () => showDifmStationSheet(context, colors)
+              : _playSelectedDifm,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              Container(
-                width: 48,
-                height: 48,
+              Positioned.fill(child: coverImage()),
+              // 底部压暗，保证白字和右下角按钮在亮封面上也看得清。
+              const DecoratedBox(
                 decoration: BoxDecoration(
-                  color: currentKey == null
-                      ? colors.surfaceVariant
-                      : activeChipColor(colors),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  Icons.radio,
-                  size: 26,
-                  color: currentKey == null
-                      ? colors.textSecondary
-                      : colors.primary,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Color(0xB3000000)],
+                    stops: [0.45, 1.0],
+                  ),
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                context.tr('DI.FM 网络电台'),
-                style: TextStyle(fontSize: 13, color: colors.textPrimary),
+              Positioned(
+                top: 2,
+                right: 2,
+                child: Theme(
+                  data: Theme.of(context).copyWith(
+                    splashColor: Colors.transparent,
+                    highlightColor: Colors.transparent,
+                  ),
+                  child: PopupMenuButton<String>(
+                    icon: Icon(
+                      Icons.more_vert,
+                      size: 18,
+                      color: Colors.white.withValues(alpha: 0.9),
+                    ),
+                    color: colors.dialogSurface,
+                    tooltip: context.tr('更多'),
+                    onSelected: (value) {
+                      if (value == 'switch') {
+                        showDifmStationSheet(context, colors);
+                      } else if (value == 'edit') {
+                        _pickDifmCover();
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'switch',
+                        child: Text(
+                          context.tr('切换电台'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'edit',
+                        child: Text(
+                          context.tr('编辑电台'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                context.tr('上百个电子音乐频道'),
-                style: TextStyle(fontSize: 11, color: colors.textHint),
+              Positioned(
+                left: AppSpacing.sm,
+                right: 44,
+                bottom: AppSpacing.sm,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'DI.FM',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      selection?.channelName ?? context.tr('点击选择频道'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: Colors.white70),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                right: 4,
+                bottom: 6,
+                child: IconButton(
+                  tooltip: context.tr('切换电台'),
+                  icon: Icon(
+                    Icons.swap_horiz,
+                    size: 20,
+                    color: playing ? colors.primary : Colors.white,
+                  ),
+                  onPressed: () => showDifmStationSheet(context, colors),
+                ),
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _playSelectedDifm() async {
+    final ok = await ref.read(difmPlaybackControllerProvider).playSelected();
+    if (!mounted || ok) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.tr('无法获取该频道的播放地址'))));
+  }
+
+  /// 编辑电台入口：给 DI.FM 卡片手动指定一张永久保存的封面。
+  Future<void> _pickDifmCover() async {
+    if (ref.read(difmSelectionProvider) == null) {
+      showDifmStationSheet(context, ref.read(themeColorsProvider));
+      return;
+    }
+    final picked = await pickImageFile(dialogTitle: context.tr('选择频道封面'));
+    final path = picked?.path;
+    if (path == null || path.isEmpty || !mounted) return;
+    await ref.read(difmSelectionProvider.notifier).setManualCover(path);
   }
 
   Widget _buildRandomCard(ThemeColors colors) {
