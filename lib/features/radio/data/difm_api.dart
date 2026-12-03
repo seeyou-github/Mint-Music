@@ -7,7 +7,8 @@ import '../../../core/network/music_api_service.dart';
 /// * `GET /v1/di/channels`：全部频道（名称、简介、封面、分类 id）。
 /// * `GET /v1/di/channel_filters`：频道分类（Trance / House / Techno…）。
 /// * `GET /v1/di/currently_playing`：所有频道当前正在播放的曲目。
-/// * `GET /v1/di/listen/{quality}/{key}`：某个频道的免费流服务器列表。
+/// * `GET /v1/di/listen/{quality}/{key}`：某个频道的免费流服务器列表（旧接口）。
+/// * `GET /v1/di/routines/channel/{id}`：网页播放器实际使用的签名曲目地址。
 class DifmApi {
   DifmApi({MusicApiService? api, String baseUrl = _defaultBaseUrl})
     : _api = api ?? MusicApiService.shared,
@@ -34,6 +35,93 @@ class DifmApi {
         .map((e) => DifmChannel.fromJson(Map<String, dynamic>.from(e)))
         .where((e) => e.key.isNotEmpty)
         .toList(growable: false);
+  }
+
+  /// 从首页内嵌配置里取网页播放器使用的会话参数。
+  ///
+  /// 高音质/正常播放走的是 `content.audioaddict.com` 的签名音频地址，
+  /// 拿它需要先有 `audio_token`（query 参数）和 `session_key`（请求头）。
+  Future<DifmSession> session() async {
+    final html = await _api.getPlainText('https://www.di.fm/');
+    if (html == null || html.isEmpty) {
+      throw const DifmException('无法读取 di.fm 首页');
+    }
+    String? field(String name) =>
+        RegExp('"$name":"([^"]+)"').firstMatch(html)?.group(1);
+    final sessionKey = field('session_key');
+    final audioToken = field('audio_token');
+    if (sessionKey == null || audioToken == null) {
+      throw const DifmException('无法获取 DI.FM 会话信息，请稍后重试');
+    }
+    return DifmSession(sessionKey: sessionKey, audioToken: audioToken);
+  }
+
+  /// 取一个频道的播放列表（routine）。
+  ///
+  /// 网页播放器不再使用 `pub*.di.fm` 流，而是逐首请求带签名的
+  /// `content.audioaddict.com/...mp4` 地址。这里把 routine 里的曲目地址
+  /// 解析出来，直接交给播放器。
+  Future<List<DifmPlayableTrack>> routineTracks(
+    int channelId,
+    DifmSession session, {
+    bool tuneIn = true,
+  }) async {
+    if (channelId <= 0) return const [];
+    // 网页播放器首次收听会带 tune_in=true 重新开一轮 routine；
+    // `_` 是 jQuery cache:false 的防缓存参数。
+    final uri = Uri.parse('$_baseUrl/routines/channel/$channelId').replace(
+      queryParameters: {
+        'tune_in': tuneIn.toString(),
+        'audio_token': session.audioToken,
+        '_': DateTime.now().millisecondsSinceEpoch.toString(),
+      },
+    );
+    final response = await _api.get(
+      uri.toString(),
+      headers: {
+        'X-Session-Key': session.sessionKey,
+        'Accept': 'application/json, text/plain, */*',
+      },
+    );
+    if (response.statusCode != 200) {
+      throw DifmException('获取 DI.FM 播放列表失败（HTTP ${response.statusCode}）');
+    }
+    final data = response.data;
+    if (data is! Map) return const [];
+    final rawTracks = data['tracks'];
+    if (rawTracks is! List) return const [];
+
+    final result = <DifmPlayableTrack>[];
+    for (final item in rawTracks) {
+      if (item is! Map) continue;
+      final content = item['content'];
+      final assets = content is Map ? content['assets'] : null;
+      String? url;
+      if (assets is List) {
+        for (final asset in assets) {
+          if (asset is! Map) continue;
+          var value = '${asset['url'] ?? ''}'.trim();
+          if (value.startsWith('//')) value = 'https:$value';
+          if (value.startsWith('http://') || value.startsWith('https://')) {
+            url = value;
+            break;
+          }
+        }
+      }
+      if (url == null || url.isEmpty) continue;
+      result.add(
+        DifmPlayableTrack(
+          id: int.tryParse('${item['id'] ?? ''}') ?? 0,
+          artist: '${item['display_artist'] ?? ''}',
+          title: '${item['display_title'] ?? ''}',
+          duration: Duration(
+            seconds: (double.tryParse('${item['length'] ?? 0}') ?? 0).round(),
+          ),
+          url: url,
+        ),
+      );
+    }
+    return result;
   }
 
   /// 各频道当前播放的曲目，按频道 key 索引。
@@ -158,6 +246,33 @@ class DifmChannel {
           : const [],
     );
   }
+}
+
+/// 网页播放器的临时会话，只在内存里使用，不要持久化。
+class DifmSession {
+  const DifmSession({required this.sessionKey, required this.audioToken});
+
+  final String sessionKey;
+  final String audioToken;
+}
+
+/// 一条带签名的可播放曲目（来自 routine 接口）。
+class DifmPlayableTrack {
+  const DifmPlayableTrack({
+    required this.id,
+    required this.artist,
+    required this.title,
+    required this.duration,
+    required this.url,
+  });
+
+  final int id;
+  final String artist;
+  final String title;
+  final Duration duration;
+  final String url;
+
+  String get display => [artist, title].where((e) => e.isNotEmpty).join(' - ');
 }
 
 /// 频道分类（如 Trance、House、Techno）。
