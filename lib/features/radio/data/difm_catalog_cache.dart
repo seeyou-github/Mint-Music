@@ -32,16 +32,34 @@ class DifmCatalogCache {
 
   static const int _version = 1;
 
+  /// 缓存固定写在 `AppData\config\setting\difm_catalog.json`。
+  ///
+  /// 启动时的旧结构迁移会把直接丢在 `config\` 下的文件搬进 `setting\`，
+  /// 所以生成时也统一放这里，避免用户换位置后两边都读不到。
   static Future<File> _file() async {
+    final setting = await AppPaths.settingsDirectory();
+    return File(p.join(setting.path, fileName));
+  }
+
+  /// 候选位置：新位置优先，旧位置（`config\` 根下）兜底读取。
+  static Future<List<File>> _candidates() async {
+    final files = <File>[await _file()];
     final root = await AppPaths.rootDirectory();
-    return File(p.join(root.path, AppPaths.configFolderName, fileName));
+    files.add(File(p.join(root.path, AppPaths.configFolderName, fileName)));
+    return files;
   }
 
   /// 读缓存。不存在 / 解析失败 / 已过期 / 内容为空都返回 null。
   static Future<DifmCatalog?> read() async {
     try {
-      final file = await _file();
-      if (!await file.exists()) return null;
+      File? file;
+      for (final candidate in await _candidates()) {
+        if (await candidate.exists()) {
+          file = candidate;
+          break;
+        }
+      }
+      if (file == null) return null;
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is! Map) return null;
       if (decoded['version'] != _version) return null;
@@ -107,6 +125,15 @@ class DifmCatalogCache {
               .toList(growable: false),
         }),
       );
+      // 旧位置（`config\` 根下）如果还留着同名缓存，删掉避免两份过期数据混淆。
+      final legacy = (await _candidates()).skip(1).first;
+      if (await legacy.exists()) {
+        try {
+          await legacy.delete();
+        } catch (_) {
+          // 删不掉就留着，读取时新位置优先，不影响结果。
+        }
+      }
     } catch (error) {
       debugPrint('[DifmCatalog] 写入缓存失败: $error');
     }

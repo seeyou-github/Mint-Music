@@ -11,11 +11,15 @@ import '../../../core/platform/app_paths.dart';
 ///
 /// 这些值最容易被对方改接口搞失效，所以不写死在代码里。加载优先级：
 ///
-/// 1. 外部覆盖文件 `<AppData>/config/difm.json`
-///    （Windows 上就是 `Music.exe` 同级的 `AppData\config\difm.json`）——
+/// 1. 外部覆盖文件 `<AppData>/config/setting/difm.json`
+///    （Windows 上就是 `Music.exe` 同级 `AppData\config\setting\difm.json`）——
 ///    改完重启即可生效，**不需要重新构建**；
 /// 2. 构建产物里打包的资产 `assets/config/difm.json`（默认值，随版本发布）；
 /// 3. 代码里的 [fallback]。
+///
+/// 外部文件固定放 `config\setting`：启动时的旧结构迁移会把直接丢在
+/// `config\` 下的散落文件统一搬进 `setting\`（见 `AppPaths`），放这里才稳。
+/// 为了兼容，`config\difm.json` 也会作为旧位置兜底读取一次。
 ///
 /// 任何一层解析失败都只打日志并继续往下退，保证配置写坏不会把功能整个弄挂。
 class DifmConfig {
@@ -160,18 +164,32 @@ class DifmConfig {
     return fallback;
   }
 
-  /// 外部覆盖文件：`<AppData>/config/difm.json`。
+  /// 外部覆盖文件：`<AppData>/config/setting/difm.json`。
+  ///
+  /// 旧版本放在 `config\` 根下；启动迁移会把这类散落文件搬进 `setting\`，
+  /// 所以这里先读 setting，再按旧位置兜底读一次。
   static Future<DifmConfig?> _readExternal() async {
     try {
+      final candidates = <File>[
+        File(
+          p.join(
+            (await AppPaths.settingsDirectory()).path,
+            overrideFileName,
+          ),
+        ),
+      ];
       final root = await AppPaths.rootDirectory();
-      final file = File(
-        p.join(root.path, AppPaths.configFolderName, overrideFileName),
+      candidates.add(
+        File(p.join(root.path, AppPaths.configFolderName, overrideFileName)),
       );
-      if (!await file.exists()) return null;
-      final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! Map) return null;
-      debugPrint('[DifmConfig] 使用外部配置: ${file.path}');
-      return DifmConfig.fromJson(Map<String, dynamic>.from(decoded));
+      for (final file in candidates) {
+        if (!await file.exists()) continue;
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is! Map) continue;
+        debugPrint('[DifmConfig] 使用外部配置: ${file.path}');
+        return DifmConfig.fromJson(Map<String, dynamic>.from(decoded));
+      }
+      return null;
     } catch (error) {
       debugPrint('[DifmConfig] 外部配置读取失败，改用内置配置: $error');
       return null;
