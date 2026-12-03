@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "_comment": "DI.FM 易变配置。改完重启应用生效，不需要重新构建。外部覆盖文件放在 <AppData>/config/difm.json（Windows 上即 Music.exe 同级 AppData\\config\\），优先级高于本文件。",
+  "homeUrl": "https://www.di.fm/",
+  "apiBaseUrl": "https://api.audioaddict.com/v1/di",
+  "userAgent": "MintMusic/1.0 (Flutter; DI.FM client)",
+  "sessionKeyField": "session_key",
+  "audioTokenField": "audio_token",
+  "sessionCacheMinutes": 10,
+  "sessionAttempts": 5,
+  "streamQuality": "public3",
+  "endpoints": {
+    "channels": "/channels",
+    "categories": "/channel_filters",
+    "nowPlaying": "/currently_playing",
+    "routine": "/routines/channel/{id}",
+    "listen": "/listen/{quality}/{key}"
+  }
+}

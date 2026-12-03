@@ -119,6 +119,9 @@ flutter:
     - assets/images/backgrounds/
     - assets/afp/
     - assets/plugin_modules/
+    # DI.FM 等网络电台的易变配置：接口路径 / UA / 字段名。
+    # 打包后可在 <AppData>/config/difm.json 覆盖，不用重新构建。
+    - assets/config/
     # 内置音源插件：首次启动自动安装（见 PluginService._ensureBundledPlugins）
     - assets/plugins/
 

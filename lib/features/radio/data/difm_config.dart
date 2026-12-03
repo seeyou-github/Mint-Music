@@ -1,0 +1,189 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+import '../../../core/platform/app_paths.dart';
+
+/// DI.FM 的「易变配置」：域名、接口路径、UA、字段名、重试次数。
+///
+/// 这些值最容易被对方改接口搞失效，所以不写死在代码里。加载优先级：
+///
+/// 1. 外部覆盖文件 `<AppData>/config/difm.json`
+///    （Windows 上就是 `Music.exe` 同级的 `AppData\config\difm.json`）——
+///    改完重启即可生效，**不需要重新构建**；
+/// 2. 构建产物里打包的资产 `assets/config/difm.json`（默认值，随版本发布）；
+/// 3. 代码里的 [fallback]。
+///
+/// 任何一层解析失败都只打日志并继续往下退，保证配置写坏不会把功能整个弄挂。
+class DifmConfig {
+  const DifmConfig({
+    required this.homeUrl,
+    required this.apiBaseUrl,
+    required this.userAgent,
+    required this.sessionKeyField,
+    required this.audioTokenField,
+    required this.sessionCacheMinutes,
+    required this.sessionAttempts,
+    required this.streamQuality,
+    required this.endpoints,
+  });
+
+  /// 打包进构建产物的默认配置。
+  static const String assetPath = 'assets/config/difm.json';
+
+  /// 外部覆盖文件名（放在 `<AppData>/config/` 下）。
+  static const String overrideFileName = 'difm.json';
+
+  /// 代码内置兜底值：资产和外部文件都读不到时用它。
+  static const DifmConfig fallback = DifmConfig(
+    homeUrl: 'https://www.di.fm/',
+    apiBaseUrl: 'https://api.audioaddict.com/v1/di',
+    // 不能伪装浏览器：首页的 Cloudflare 会拦「自称 Chrome 但没有 JS 能力」
+    // 的请求（403 Just a moment...），而且 api.audioaddict.com 会把会话和
+    // 取会话时的 UA 绑定，换成别的 UA 调 routines 就 403 Invalid Session。
+    userAgent: 'MintMusic/1.0 (Flutter; DI.FM client)',
+    sessionKeyField: 'session_key',
+    audioTokenField: 'audio_token',
+    sessionCacheMinutes: 10,
+    sessionAttempts: 5,
+    streamQuality: 'public3',
+    endpoints: {
+      'channels': '/channels',
+      'categories': '/channel_filters',
+      'nowPlaying': '/currently_playing',
+      'routine': '/routines/channel/{id}',
+      'listen': '/listen/{quality}/{key}',
+    },
+  );
+
+  final String homeUrl;
+  final String apiBaseUrl;
+  final String userAgent;
+
+  /// 首页内嵌 JSON 里会话字段的名字。
+  final String sessionKeyField;
+  final String audioTokenField;
+
+  /// 会话内存缓存时长：有效期内复用，避免每次续播都重新下载首页。
+  final int sessionCacheMinutes;
+
+  /// 抓首页的重试次数（Cloudflare 偶尔会返回挑战页）。
+  final int sessionAttempts;
+
+  /// 免费档位：`public3` 是 96k MP3，`public1` 是 64k AAC。
+  final String streamQuality;
+
+  /// 接口路径模板，可用占位符 `{id}`、`{quality}`、`{key}`。
+  final Map<String, String> endpoints;
+
+  Duration get sessionCacheTtl => Duration(minutes: sessionCacheMinutes);
+
+  /// 取接口路径；配置里漏了某项时退回内置默认值。
+  String endpoint(String name) =>
+      endpoints[name] ?? fallback.endpoints[name] ?? '';
+
+  factory DifmConfig.fromJson(Map<String, dynamic> json) {
+    const base = fallback;
+    String text(String key, String def) {
+      final value = json[key];
+      if (value is String && value.trim().isNotEmpty) return value.trim();
+      return def;
+    }
+
+    int number(String key, int def) {
+      final value = json[key];
+      if (value is num) return value.toInt();
+      if (value is String) return int.tryParse(value.trim()) ?? def;
+      return def;
+    }
+
+    // 端点逐项合并：只覆盖配置里写了的，没写的继续用默认值。
+    final endpoints = <String, String>{...base.endpoints};
+    final rawEndpoints = json['endpoints'];
+    if (rawEndpoints is Map) {
+      rawEndpoints.forEach((key, value) {
+        if (value is String && value.trim().isNotEmpty) {
+          endpoints['$key'] = value.trim();
+        }
+      });
+    }
+
+    return DifmConfig(
+      homeUrl: text('homeUrl', base.homeUrl),
+      apiBaseUrl: text('apiBaseUrl', base.apiBaseUrl),
+      userAgent: text('userAgent', base.userAgent),
+      sessionKeyField: text('sessionKeyField', base.sessionKeyField),
+      audioTokenField: text('audioTokenField', base.audioTokenField),
+      sessionCacheMinutes: number(
+        'sessionCacheMinutes',
+        base.sessionCacheMinutes,
+      ),
+      sessionAttempts: number('sessionAttempts', base.sessionAttempts),
+      streamQuality: text('streamQuality', base.streamQuality),
+      endpoints: endpoints,
+    );
+  }
+
+  static DifmConfig? _cached;
+  static Future<DifmConfig>? _loading;
+
+  /// 已解析的配置（未加载时为 null，供同步读取的地方兜底）。
+  static DifmConfig? get cached => _cached;
+
+  /// 加载配置（进程内只解析一次）。
+  static Future<DifmConfig> load() {
+    final loading = _loading;
+    if (loading != null) return loading;
+    final future = _load();
+    _loading = future;
+    return future;
+  }
+
+  static Future<DifmConfig> _load() async {
+    final external = await _readExternal();
+    if (external != null) {
+      _cached = external;
+      return external;
+    }
+    final bundled = await _readBundled();
+    if (bundled != null) {
+      _cached = bundled;
+      return bundled;
+    }
+    _cached = fallback;
+    return fallback;
+  }
+
+  /// 外部覆盖文件：`<AppData>/config/difm.json`。
+  static Future<DifmConfig?> _readExternal() async {
+    try {
+      final root = await AppPaths.rootDirectory();
+      final file = File(
+        p.join(root.path, AppPaths.configFolderName, overrideFileName),
+      );
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return null;
+      debugPrint('[DifmConfig] 使用外部配置: ${file.path}');
+      return DifmConfig.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (error) {
+      debugPrint('[DifmConfig] 外部配置读取失败，改用内置配置: $error');
+      return null;
+    }
+  }
+
+  /// 构建产物里打包的默认配置。
+  static Future<DifmConfig?> _readBundled() async {
+    try {
+      final decoded = jsonDecode(await rootBundle.loadString(assetPath));
+      if (decoded is! Map) return null;
+      return DifmConfig.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (error) {
+      debugPrint('[DifmConfig] 内置配置读取失败，使用代码默认值: $error');
+      return null;
+    }
+  }
+}

@@ -1,49 +1,60 @@
 import '../../../core/network/music_api_service.dart';
+import 'difm_config.dart';
 
 /// DI.FM（AudioAddict 网络）的公开接口客户端。
 ///
 /// 这些接口是网页播放器自己使用的接口，并非官方开放 API，字段可能变动。
-/// 三个接口都不需要登录：
-/// * `GET /v1/di/channels`：全部频道（名称、简介、封面、分类 id）。
-/// * `GET /v1/di/channel_filters`：频道分类（Trance / House / Techno…）。
-/// * `GET /v1/di/currently_playing`：所有频道当前正在播放的曲目。
-/// * `GET /v1/di/listen/{quality}/{key}`：某个频道的免费流服务器列表（旧接口）。
-/// * `GET /v1/di/routines/channel/{id}`：网页播放器实际使用的签名曲目地址。
+/// 域名、路径、UA、字段名等易变值都放在 [DifmConfig] 里（随构建产物打包，
+/// 也支持外部文件覆盖），这里只保留解析逻辑。
+///
+/// 用到的接口：
+/// * `GET /channels`：全部频道（名称、简介、封面、分类 id）。
+/// * `GET /channel_filters`：频道分类（Trance / House / Techno…）。
+/// * `GET /currently_playing`：所有频道当前正在播放的曲目。
+/// * `GET /listen/{quality}/{key}`：某个频道的免费流服务器列表（旧接口）。
+/// * `GET /routines/channel/{id}`：网页播放器实际使用的签名曲目地址。
 class DifmApi {
-  DifmApi({MusicApiService? api, String baseUrl = _defaultBaseUrl})
+  DifmApi({MusicApiService? api, DifmConfig? config})
     : _api = api ?? MusicApiService.shared,
-      _baseUrl = baseUrl;
+      _config = config;
 
-  static const String _defaultBaseUrl = 'https://api.audioaddict.com/v1/di';
-
-  /// 免费档位：96k MP3。另一个可选档位是 `public1`（64k AAC）。
+  /// 免费档位（默认值，实际以 [DifmConfig.streamQuality] 为准）。
   static const String publicQuality = 'public3';
 
   final MusicApiService _api;
-  final String _baseUrl;
 
-  /// 访问 DI.FM 时统一使用的 UA。
-  ///
-  /// 这里**不能**伪装成浏览器，两个地方都会被拦：
-  /// 1. 首页前面挂着 Cloudflare，「自称 Chrome 但没有 JS 能力」的请求直接
-  ///    返回 403 的 `Just a moment...` 挑战页（补齐 `sec-ch-ua`、
-  ///    `sec-fetch-*` 也一样，实测必挂）。
-  /// 2. `api.audioaddict.com` 会把会话和拿会话时的 UA 绑定：用 A UA 取的
-  ///    `session_key`，换成 B UA 调 `routines` 就返回 403 `Invalid Session`。
-  ///
-  /// 所以整个类里所有请求都必须带同一个非浏览器 UA，不能落到
-  /// [MusicApiService] 默认的移动 Chrome UA 上。
-  static const String _userAgent = 'MintMusic/1.0 (Flutter; DI.FM client)';
+  /// 外部注入的配置（测试用）；为空时走 [DifmConfig.load]。
+  final DifmConfig? _config;
+
+  DifmConfig? _resolvedConfig;
+
+  Future<DifmConfig> _cfg() async {
+    final ready = _resolvedConfig;
+    if (ready != null) return ready;
+    final config = _config ?? await DifmConfig.load();
+    _resolvedConfig = config;
+    return config;
+  }
 
   /// 给请求加上统一 UA（`extra` 里的同名键优先）。
-  Map<String, dynamic> _headers([Map<String, dynamic>? extra]) => {
-    'User-Agent': _userAgent,
-    ...?extra,
-  };
+  ///
+  /// UA 必须全流程一致：首页、channels、routines 都用它，否则会话会因为
+  /// 「UA 与取会话时不一致」被判成 `Invalid Session`。
+  Map<String, dynamic> _headers(
+    DifmConfig cfg, [
+    Map<String, dynamic>? extra,
+  ]) => {'User-Agent': cfg.userAgent, ...?extra};
+
+  /// 拼接口地址（`path` 是配置里的路径模板，已替换好占位符）。
+  String _url(DifmConfig cfg, String path) => '${cfg.apiBaseUrl}$path';
 
   /// 频道。
   Future<List<DifmChannel>> channels() async {
-    final response = await _api.get('$_baseUrl/channels', headers: _headers());
+    final cfg = await _cfg();
+    final response = await _api.get(
+      _url(cfg, cfg.endpoint('channels')),
+      headers: _headers(cfg),
+    );
     if (response.statusCode != 200) {
       throw DifmException('获取 DI.FM 频道失败（HTTP ${response.statusCode}）');
     }
@@ -56,10 +67,6 @@ class DifmApi {
         .toList(growable: false);
   }
 
-  /// 会话缓存时长。签名地址有效期内复用同一个会话，避免每次续播都重新
-  /// 下载 500KB 首页。
-  static const Duration _sessionTtl = Duration(minutes: 10);
-
   DifmSession? _cachedSession;
   DateTime? _cachedAt;
 
@@ -68,27 +75,26 @@ class DifmApi {
   /// 高音质/正常播放走的是 `content.audioaddict.com` 的签名音频地址，
   /// 拿它需要先有 `audio_token`（query 参数）和 `session_key`（请求头）。
   Future<DifmSession> session({bool forceRefresh = false}) async {
+    final cfg = await _cfg();
     final cached = _cachedSession;
     final cachedAt = _cachedAt;
     if (!forceRefresh &&
         cached != null &&
         cachedAt != null &&
-        DateTime.now().difference(cachedAt) < _sessionTtl) {
+        DateTime.now().difference(cachedAt) < cfg.sessionCacheTtl) {
       return cached;
     }
-    final headers = _headers({
+    final headers = _headers(cfg, {
       'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
     });
-    for (var attempt = 0; attempt < 5; attempt++) {
-      final html = await _api.getPlainText(
-        'https://www.di.fm/',
-        headers: headers,
-      );
+    final attempts = cfg.sessionAttempts < 1 ? 1 : cfg.sessionAttempts;
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      final html = await _api.getPlainText(cfg.homeUrl, headers: headers);
       if (html != null && html.isNotEmpty) {
         String? field(String name) =>
             RegExp('"$name":"([^"]+)"').firstMatch(html)?.group(1);
-        final sessionKey = field('session_key');
-        final audioToken = field('audio_token');
+        final sessionKey = field(cfg.sessionKeyField);
+        final audioToken = field(cfg.audioTokenField);
         if (sessionKey != null && audioToken != null) {
           final session = DifmSession(
             sessionKey: sessionKey,
@@ -99,7 +105,7 @@ class DifmApi {
           return session;
         }
       }
-      if (attempt < 4) {
+      if (attempt < attempts - 1) {
         await Future<void>.delayed(Duration(milliseconds: 600 * (attempt + 1)));
       }
     }
@@ -135,9 +141,11 @@ class DifmApi {
     bool tuneIn = true,
   }) async {
     if (channelId <= 0) return const [];
+    final cfg = await _cfg();
     // 网页播放器首次收听会带 tune_in=true 重新开一轮 routine；
     // `_` 是 jQuery cache:false 的防缓存参数。
-    final uri = Uri.parse('$_baseUrl/routines/channel/$channelId').replace(
+    final path = cfg.endpoint('routine').replaceAll('{id}', '$channelId');
+    final uri = Uri.parse(_url(cfg, path)).replace(
       queryParameters: {
         'tune_in': tuneIn.toString(),
         'audio_token': session.audioToken,
@@ -146,7 +154,7 @@ class DifmApi {
     );
     final response = await _api.get(
       uri.toString(),
-      headers: _headers({
+      headers: _headers(cfg, {
         'X-Session-Key': session.sessionKey,
         'Accept': 'application/json, text/plain, */*',
       }),
@@ -199,9 +207,10 @@ class DifmApi {
 
   /// 各频道当前播放的曲目，按频道 key 索引。
   Future<Map<String, DifmTrack>> nowPlaying() async {
+    final cfg = await _cfg();
     final response = await _api.get(
-      '$_baseUrl/currently_playing',
-      headers: _headers(),
+      _url(cfg, cfg.endpoint('nowPlaying')),
+      headers: _headers(cfg),
     );
     if (response.statusCode != 200) {
       throw DifmException('获取 DI.FM 曲目信息失败（HTTP ${response.statusCode}）');
@@ -222,9 +231,10 @@ class DifmApi {
   /// 频道分类。接口里带 `meta: true` 的是 Popular / New 这类元分类，
   /// 选频道时用普通流派分类就够了。
   Future<List<DifmCategory>> channelCategories() async {
+    final cfg = await _cfg();
     final response = await _api.get(
-      '$_baseUrl/channel_filters',
-      headers: _headers(),
+      _url(cfg, cfg.endpoint('categories')),
+      headers: _headers(cfg),
     );
     if (response.statusCode != 200) return const [];
     final data = response.data;
@@ -242,13 +252,15 @@ class DifmApi {
   /// 部分地区访问不到这些服务器时，只能借助网络代理播放。
   Future<List<String>> streamServers(
     String channelKey, {
-    String quality = publicQuality,
+    String? quality,
   }) async {
     if (channelKey.isEmpty) return const [];
-    final response = await _api.get(
-      '$_baseUrl/listen/$quality/${Uri.encodeComponent(channelKey)}',
-      headers: _headers(),
-    );
+    final cfg = await _cfg();
+    final path = cfg
+        .endpoint('listen')
+        .replaceAll('{quality}', quality ?? cfg.streamQuality)
+        .replaceAll('{key}', Uri.encodeComponent(channelKey));
+    final response = await _api.get(_url(cfg, path), headers: _headers(cfg));
     if (response.statusCode != 200) return const [];
     final data = response.data;
     if (data is! List) return const [];
@@ -262,10 +274,7 @@ class DifmApi {
   ///
   /// 优先使用接口返回的服务器（https 优先），接口不可用时退回到已知的地址
   /// 规则；仍取不到时返回空字符串，由调用方提示用户。
-  Future<String> streamUrl(
-    String channelKey, {
-    String quality = publicQuality,
-  }) async {
+  Future<String> streamUrl(String channelKey, {String? quality}) async {
     final servers = await streamServers(channelKey, quality: quality);
     if (servers.isNotEmpty) {
       final https = servers.where((e) => e.startsWith('https://'));
