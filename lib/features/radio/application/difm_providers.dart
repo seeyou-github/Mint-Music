@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../player/application/playback_context.dart';
 import '../../player/application/playback_controller.dart';
+import '../../player/domain/models/playback_state.dart';
 import '../../player/domain/models/song.dart';
 import '../data/difm_api.dart';
 import '../data/difm_selection_store.dart';
@@ -55,13 +56,20 @@ final currentDifmChannelProvider = Provider<String?>((ref) {
   final id = ref.watch(
     playbackControllerProvider.select((s) => s.currentSong?.id),
   );
+  return _channelKeyOfSongId(id);
+});
+
+const String _songIdPrefix = 'difm:';
+
+/// 本次 DI.FM 播放正在收听的频道（仅内存，用于队列播完后取下一轮）。
+final difmActiveChannelProvider = StateProvider<DifmChannel?>((ref) => null);
+
+String? _channelKeyOfSongId(String? id) {
   if (id == null || !id.startsWith(_songIdPrefix)) return null;
   final value = id.substring(_songIdPrefix.length);
   final hash = value.indexOf('#');
   return hash < 0 ? value : value.substring(0, hash);
-});
-
-const String _songIdPrefix = 'difm:';
+}
 
 /// 用户选中的频道：持久化 + 封面永久缓存。
 class DifmSelectionController extends Notifier<DifmSelection?> {
@@ -131,10 +139,22 @@ class DifmSelectionController extends Notifier<DifmSelection?> {
 /// `content.audioaddict.com` 音频地址；这里把整个 routine 的曲目放进队列，
 /// 复用主播放器的通知栏、后台播放和媒体键。
 class DifmPlaybackController extends Notifier<void> {
+  /// 正在拉取下一轮，避免播放状态每 200ms 触发一次重复请求。
+  bool _appending = false;
+
+  /// 拉取失败后的冷却时间。
+  DateTime? _nextRetryAt;
+
   @override
-  void build() {}
+  void build() {
+    ref.listen<PlaybackState>(playbackControllerProvider, (_, next) {
+      _onPlaybackChanged(next);
+    });
+  }
 
   Future<bool> play(DifmChannel channel) async {
+    _nextRetryAt = null;
+    ref.read(difmActiveChannelProvider.notifier).state = channel;
     final api = ref.read(difmApiProvider);
     try {
       final session = await api.session();
@@ -157,15 +177,56 @@ class DifmPlaybackController extends Notifier<void> {
     return play(channel.first);
   }
 
-  Future<bool> _playTracks(
-    DifmChannel channel,
-    List<DifmPlayableTrack> tracks,
-  ) async {
-    final quality = ref.read(playbackControllerProvider).currentQuality;
-    final nowPlaying = ref.read(difmNowPlayingProvider).valueOrNull;
-    final live = nowPlaying?[channel.key];
+  /// 队列快播完时，继续取下一轮曲目接到后面。
+  ///
+  /// 网页播放器的做法就是：同一轮曲目用 `tune_in=false` 继续取，
+  /// 到期或取空了才用 `tune_in=true` 重新开一轮。
+  void _onPlaybackChanged(PlaybackState playback) {
+    final channel = ref.read(difmActiveChannelProvider);
+    if (channel == null || _appending) return;
+    if (_channelKeyOfSongId(playback.currentSong?.id) != channel.key) return;
 
-    final songs = tracks
+    final remaining = playback.queue.length - playback.currentIndex - 1;
+    if (remaining > 1) return;
+    final retryAt = _nextRetryAt;
+    if (retryAt != null && DateTime.now().isBefore(retryAt)) return;
+    unawaited(_appendNextRound(channel));
+  }
+
+  Future<void> _appendNextRound(DifmChannel channel) async {
+    _appending = true;
+    try {
+      final api = ref.read(difmApiProvider);
+      final session = await api.session();
+      var tracks = await api.routineTracks(channel.id, session, tuneIn: false);
+      if (tracks.isEmpty) {
+        tracks = await api.routineTracks(channel.id, session, tuneIn: true);
+      }
+      if (tracks.isEmpty) throw const DifmException('DI.FM 没有返回曲目');
+
+      final playback = ref.read(playbackControllerProvider);
+      if (_channelKeyOfSongId(playback.currentSong?.id) != channel.key) return;
+      final existing = playback.queue.map((e) => e.id).toSet();
+      final fresh = _buildSongs(
+        channel,
+        tracks,
+      ).where((song) => !existing.contains(song.id)).toList(growable: false);
+      if (fresh.isEmpty) throw const DifmException('下一轮曲目重复');
+
+      await ref.read(playbackControllerProvider.notifier).appendToQueue(fresh);
+      _nextRetryAt = null;
+    } catch (_) {
+      // 失败后冷却，避免播放状态 tick 造成请求风暴。
+      _nextRetryAt = DateTime.now().add(const Duration(seconds: 10));
+    } finally {
+      _appending = false;
+    }
+  }
+
+  List<Song> _buildSongs(DifmChannel channel, List<DifmPlayableTrack> tracks) {
+    final quality = ref.read(playbackControllerProvider).currentQuality;
+    final live = ref.read(difmNowPlayingProvider).valueOrNull?[channel.key];
+    return tracks
         .map((track) {
           return Song(
             id: '$_songIdPrefix${channel.key}#${track.id}',
@@ -182,6 +243,13 @@ class DifmPlaybackController extends Notifier<void> {
           );
         })
         .toList(growable: false);
+  }
+
+  Future<bool> _playTracks(
+    DifmChannel channel,
+    List<DifmPlayableTrack> tracks,
+  ) async {
+    final songs = _buildSongs(channel, tracks);
     if (songs.isEmpty) return false;
 
     PlaybackContext.instance.set(
