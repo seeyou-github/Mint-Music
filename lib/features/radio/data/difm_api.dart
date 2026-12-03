@@ -22,9 +22,28 @@ class DifmApi {
   final MusicApiService _api;
   final String _baseUrl;
 
+  /// 访问 DI.FM 时统一使用的 UA。
+  ///
+  /// 这里**不能**伪装成浏览器，两个地方都会被拦：
+  /// 1. 首页前面挂着 Cloudflare，「自称 Chrome 但没有 JS 能力」的请求直接
+  ///    返回 403 的 `Just a moment...` 挑战页（补齐 `sec-ch-ua`、
+  ///    `sec-fetch-*` 也一样，实测必挂）。
+  /// 2. `api.audioaddict.com` 会把会话和拿会话时的 UA 绑定：用 A UA 取的
+  ///    `session_key`，换成 B UA 调 `routines` 就返回 403 `Invalid Session`。
+  ///
+  /// 所以整个类里所有请求都必须带同一个非浏览器 UA，不能落到
+  /// [MusicApiService] 默认的移动 Chrome UA 上。
+  static const String _userAgent = 'MintMusic/1.0 (Flutter; DI.FM client)';
+
+  /// 给请求加上统一 UA（`extra` 里的同名键优先）。
+  Map<String, dynamic> _headers([Map<String, dynamic>? extra]) => {
+    'User-Agent': _userAgent,
+    ...?extra,
+  };
+
   /// 频道。
   Future<List<DifmChannel>> channels() async {
-    final response = await _api.get('$_baseUrl/channels');
+    final response = await _api.get('$_baseUrl/channels', headers: _headers());
     if (response.statusCode != 200) {
       throw DifmException('获取 DI.FM 频道失败（HTTP ${response.statusCode}）');
     }
@@ -36,15 +55,6 @@ class DifmApi {
         .where((e) => e.key.isNotEmpty)
         .toList(growable: false);
   }
-
-  /// 抓首页时使用的 UA。
-  ///
-  /// 这里**不能**伪装成浏览器：DI.FM 首页前面挂着 Cloudflare，凡是「自称
-  /// Chrome/Safari 但没有 JS 能力」的请求都会被判定为机器人，直接返回 403
-  /// 的 `Just a moment...` 挑战页（实测 Dart HttpClient 带桌面 Chrome UA
-  /// 100% 被拦，连 `sec-ch-ua` / `sec-fetch-*` 补齐也一样）。换成一个普通的
-  /// 非浏览器 UA 反而稳定放行，所以这里用一个诚实标识自己的字符串。
-  static const String _homeUserAgent = 'MintMusic/1.0 (Flutter; DI.FM client)';
 
   /// 会话缓存时长。签名地址有效期内复用同一个会话，避免每次续播都重新
   /// 下载 500KB 首页。
@@ -66,10 +76,9 @@ class DifmApi {
         DateTime.now().difference(cachedAt) < _sessionTtl) {
       return cached;
     }
-    const headers = {
-      'User-Agent': _homeUserAgent,
+    final headers = _headers({
       'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-    };
+    });
     for (var attempt = 0; attempt < 5; attempt++) {
       final html = await _api.getPlainText(
         'https://www.di.fm/',
@@ -137,10 +146,10 @@ class DifmApi {
     );
     final response = await _api.get(
       uri.toString(),
-      headers: {
+      headers: _headers({
         'X-Session-Key': session.sessionKey,
         'Accept': 'application/json, text/plain, */*',
-      },
+      }),
     );
     if (response.statusCode == 403) {
       // 会话失效 / 被判定成非法听众，由调用方换一个新会话重试。
@@ -189,7 +198,10 @@ class DifmApi {
 
   /// 各频道当前播放的曲目，按频道 key 索引。
   Future<Map<String, DifmTrack>> nowPlaying() async {
-    final response = await _api.get('$_baseUrl/currently_playing');
+    final response = await _api.get(
+      '$_baseUrl/currently_playing',
+      headers: _headers(),
+    );
     if (response.statusCode != 200) {
       throw DifmException('获取 DI.FM 曲目信息失败（HTTP ${response.statusCode}）');
     }
@@ -209,7 +221,10 @@ class DifmApi {
   /// 频道分类。接口里带 `meta: true` 的是 Popular / New 这类元分类，
   /// 选频道时用普通流派分类就够了。
   Future<List<DifmCategory>> channelCategories() async {
-    final response = await _api.get('$_baseUrl/channel_filters');
+    final response = await _api.get(
+      '$_baseUrl/channel_filters',
+      headers: _headers(),
+    );
     if (response.statusCode != 200) return const [];
     final data = response.data;
     if (data is! List) return const [];
@@ -231,6 +246,7 @@ class DifmApi {
     if (channelKey.isEmpty) return const [];
     final response = await _api.get(
       '$_baseUrl/listen/$quality/${Uri.encodeComponent(channelKey)}',
+      headers: _headers(),
     );
     if (response.statusCode != 200) return const [];
     final data = response.data;
