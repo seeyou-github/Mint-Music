@@ -37,20 +37,38 @@ class DifmApi {
         .toList(growable: false);
   }
 
+  /// 抓首页时使用的 UA。
+  ///
+  /// 这里**不能**伪装成浏览器：DI.FM 首页前面挂着 Cloudflare，凡是「自称
+  /// Chrome/Safari 但没有 JS 能力」的请求都会被判定为机器人，直接返回 403
+  /// 的 `Just a moment...` 挑战页（实测 Dart HttpClient 带桌面 Chrome UA
+  /// 100% 被拦，连 `sec-ch-ua` / `sec-fetch-*` 补齐也一样）。换成一个普通的
+  /// 非浏览器 UA 反而稳定放行，所以这里用一个诚实标识自己的字符串。
+  static const String _homeUserAgent = 'MintMusic/1.0 (Flutter; DI.FM client)';
+
+  /// 会话缓存时长。签名地址有效期内复用同一个会话，避免每次续播都重新
+  /// 下载 500KB 首页。
+  static const Duration _sessionTtl = Duration(minutes: 10);
+
+  DifmSession? _cachedSession;
+  DateTime? _cachedAt;
+
   /// 从首页内嵌配置里取网页播放器使用的会话参数。
   ///
   /// 高音质/正常播放走的是 `content.audioaddict.com` 的签名音频地址，
   /// 拿它需要先有 `audio_token`（query 参数）和 `session_key`（请求头）。
-  Future<DifmSession> session() async {
-    // 首页偶尔会返回 Cloudflare 验证页（HTTP 200 但没有 di.app.start 配置），
-    // 用桌面浏览器请求头并重试几次；移动 UA 更容易被拦。
+  Future<DifmSession> session({bool forceRefresh = false}) async {
+    final cached = _cachedSession;
+    final cachedAt = _cachedAt;
+    if (!forceRefresh &&
+        cached != null &&
+        cachedAt != null &&
+        DateTime.now().difference(cachedAt) < _sessionTtl) {
+      return cached;
+    }
     const headers = {
-      'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36',
-      'Accept':
-          'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
+      'User-Agent': _homeUserAgent,
+      'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
     };
     for (var attempt = 0; attempt < 5; attempt++) {
       final html = await _api.getPlainText(
@@ -63,14 +81,38 @@ class DifmApi {
         final sessionKey = field('session_key');
         final audioToken = field('audio_token');
         if (sessionKey != null && audioToken != null) {
-          return DifmSession(sessionKey: sessionKey, audioToken: audioToken);
+          final session = DifmSession(
+            sessionKey: sessionKey,
+            audioToken: audioToken,
+          );
+          _cachedSession = session;
+          _cachedAt = DateTime.now();
+          return session;
         }
       }
       if (attempt < 4) {
         await Future<void>.delayed(Duration(milliseconds: 600 * (attempt + 1)));
       }
     }
-    throw const DifmException('无法获取 DI.FM 会话信息（首页可能触发了验证），请稍后重试');
+    throw const DifmException('无法获取 DI.FM 会话信息，请检查网络后重试');
+  }
+
+  /// 取一个频道的可播放曲目：自动带会话，会话过期（HTTP 403）时刷新重试一次。
+  Future<List<DifmPlayableTrack>> tracks(
+    int channelId, {
+    bool tuneIn = true,
+  }) async {
+    try {
+      return await routineTracks(channelId, await session(), tuneIn: tuneIn);
+    } on DifmSessionExpiredException {
+      _cachedSession = null;
+      _cachedAt = null;
+      return routineTracks(
+        channelId,
+        await session(forceRefresh: true),
+        tuneIn: tuneIn,
+      );
+    }
   }
 
   /// 取一个频道的播放列表（routine）。
@@ -100,6 +142,10 @@ class DifmApi {
         'Accept': 'application/json, text/plain, */*',
       },
     );
+    if (response.statusCode == 403) {
+      // 会话失效 / 被判定成非法听众，由调用方换一个新会话重试。
+      throw const DifmSessionExpiredException();
+    }
     if (response.statusCode != 200) {
       throw DifmException('获取 DI.FM 播放列表失败（HTTP ${response.statusCode}）');
     }
@@ -368,4 +414,11 @@ class DifmException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// 会话失效（接口返回 403 `A valid listener is required`）。
+///
+/// 单独建一个类型，方便调用方「换会话重试」而不是把 403 直接抛给用户。
+class DifmSessionExpiredException extends DifmException {
+  const DifmSessionExpiredException() : super('DI.FM 会话已失效');
 }

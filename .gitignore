@@ -49,6 +49,8 @@ node_modules/
 
 # 一次性开发脚本与调试产物
 tools/
+# DI.FM 解析脚本生成的本地播放页
+tool/difm_player.html
 fix_encoding.js
 tx_qrc_hex*.txt
 .workbuddy

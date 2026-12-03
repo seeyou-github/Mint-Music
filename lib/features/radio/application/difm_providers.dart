@@ -166,11 +166,9 @@ class DifmPlaybackController extends Notifier<void> {
     final starting = ref.read(difmStartingProvider.notifier);
     starting.state = true;
     final api = ref.read(difmApiProvider);
+    List<DifmPlayableTrack> playable;
     try {
-      final session = await api.session();
-      final playable = await api.routineTracks(channel.id, session);
-      if (playable.isNotEmpty) return _playTracks(channel, playable);
-      throw const DifmException('DI.FM 没有返回可播放的曲目');
+      playable = await api.tracks(channel.id);
     } catch (error) {
       // pub*.di.fm 主机已失效，兜底只会把真正的错误藏起来；这里记录原因。
       ref.read(difmLastErrorProvider.notifier).state = '$error';
@@ -178,6 +176,11 @@ class DifmPlaybackController extends Notifier<void> {
     } finally {
       starting.state = false;
     }
+    if (playable.isEmpty) {
+      ref.read(difmLastErrorProvider.notifier).state = 'DI.FM 没有返回可播放的曲目';
+      return false;
+    }
+    return _playTracks(channel, playable);
   }
 
   /// 播放当前选中的频道（卡片下次直接点时使用）。
@@ -210,10 +213,9 @@ class DifmPlaybackController extends Notifier<void> {
     _appending = true;
     try {
       final api = ref.read(difmApiProvider);
-      final session = await api.session();
-      var tracks = await api.routineTracks(channel.id, session, tuneIn: false);
+      var tracks = await api.tracks(channel.id, tuneIn: false);
       if (tracks.isEmpty) {
-        tracks = await api.routineTracks(channel.id, session, tuneIn: true);
+        tracks = await api.tracks(channel.id);
       }
       if (tracks.isEmpty) throw const DifmException('DI.FM 没有返回曲目');
 
