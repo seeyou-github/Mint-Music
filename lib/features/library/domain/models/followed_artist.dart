@@ -10,8 +10,8 @@ class FollowedArtist {
     required this.name,
     required this.source,
     this.coverUrl = '',
-    this.songCount = 0,
-    this.albumCount = 0,
+    this.songCount,
+    this.albumCount,
     this.updatedAt = 0,
     this.active = true,
     this.raw = const {},
@@ -28,8 +28,10 @@ class FollowedArtist {
 
   /// 歌手头像（可选，仅作为列表项封面；不是专辑 / 歌曲信息）。
   final String coverUrl;
-  final int songCount;
-  final int albumCount;
+
+  /// null 表示数量获取失败；旧版本失败时存下的 0 也按未知处理。
+  final int? songCount;
+  final int? albumCount;
 
   /// 最后一次关注 / 取消关注的时间（毫秒），跨设备同步按它取新。
   final int updatedAt;
@@ -91,8 +93,8 @@ class FollowedArtist {
       name: '${json['name'] ?? ''}',
       source: source,
       coverUrl: '${json['coverUrl'] ?? ''}',
-      songCount: (json['songCount'] as num?)?.toInt() ?? 0,
-      albumCount: (json['albumCount'] as num?)?.toInt() ?? 0,
+      songCount: (json['songCount'] as num?)?.toInt(),
+      albumCount: (json['albumCount'] as num?)?.toInt(),
       updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
       // 老快照没有墓碑字段，默认按「已关注」处理。
       active: json['active'] as bool? ?? true,

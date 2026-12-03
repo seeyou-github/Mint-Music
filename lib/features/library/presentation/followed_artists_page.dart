@@ -233,9 +233,8 @@ class FollowedArtistsPage extends ConsumerWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        context.tr(
-                          '${artist.songCount} 首歌曲 · ${artist.albumCount} 张专辑',
-                        ),
+                        '${_countText(context, artist.songCount, '首歌曲')} · '
+                        '${_countText(context, artist.albumCount, '张专辑')}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -260,6 +259,12 @@ class FollowedArtistsPage extends ConsumerWidget {
     );
   }
 
+  /// 数量未知（含旧版本失败时存下的 0）显示「无法获取」，不再显示 0。
+  String _countText(BuildContext context, int? count, String unit) {
+    if (count == null || count <= 0) return context.tr('无法获取');
+    return context.tr('$count $unit');
+  }
+
   Widget _placeholder(ThemeColors colors) => Container(
     color: colors.surfaceVariant,
     alignment: Alignment.center,
@@ -273,7 +278,7 @@ class FollowedArtistsPage extends ConsumerWidget {
       type: CollectionType.artist,
       source: artist.source,
       coverUrl: artist.coverUrl.isEmpty ? null : artist.coverUrl,
-      worksNum: artist.songCount,
+      worksNum: artist.songCount ?? 0,
       raw: artist.raw,
     );
     context.push(AppRoutes.collectionDetail, extra: collection);

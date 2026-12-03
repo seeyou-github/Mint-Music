@@ -384,10 +384,61 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     setState(() => _favoriting = false);
   }
 
+  /// 取专辑数量：先作者介绍、再专辑列表首页；失败最多再试一轮，仍失败返回 null。
+  Future<int?> _fetchAlbumCount(SearchCollection item) async {
+    final manager = ref.read(musicSourceManagerProvider);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (_caps.info) {
+          final intro = await manager.getArtistInfo(item);
+          final count = intro?.albumCount ?? 0;
+          if (count > 0) return count;
+        }
+        if (_caps.albumList) {
+          final albums = await manager.getArtistAlbums(item, page: 1);
+          final total = albums.total;
+          if (total != null && total > 0) return total;
+          if (albums.items.isNotEmpty) return albums.items.length;
+        }
+      } catch (e) {
+        debugPrint(
+          '[CollectionDetailPage] 获取专辑数量失败（第 ${attempt + 1} 次）: $e',
+        );
+      }
+      // 两个接口都不可用时重试也不会有结果。
+      if (!_caps.info && !_caps.albumList) break;
+    }
+    return null;
+  }
+
+  /// 取歌曲数量：先用已加载的总数；拿不到就重试详情页一次，仍失败返回 null。
+  Future<int?> _fetchSongCount(SearchCollection item) async {
+    final cached = _songCountOf(item.worksNum, _total, _songs.length);
+    if (cached != null) return cached;
+    try {
+      final detail = await _fetch(1);
+      return _songCountOf(
+        detail.item.worksNum,
+        detail.total,
+        detail.songs.length,
+      );
+    } catch (e) {
+      debugPrint('[CollectionDetailPage] 重试获取歌曲数量失败: $e');
+      return null;
+    }
+  }
+
+  int? _songCountOf(int worksNum, int? total, int loaded) {
+    if (worksNum > 0) return worksNum;
+    if (total != null && total > 0) return total;
+    if (loaded > 0) return loaded;
+    return null;
+  }
+
   /// 关注 / 取消关注当前歌手。
   ///
   /// 只存歌手身份 + 歌曲 / 专辑数量，不拉取也不保存歌曲与专辑明细；
-  /// 专辑数量优先用「作者介绍」里的 `albumCount`，拿不到再取专辑列表首页的总数。
+  /// 数量拿不到时重试一次，仍失败存 null（界面显示「无法获取」），不阻断关注。
   Future<void> _toggleFollow() async {
     if (_following) return;
     final item = _item ?? widget.collection;
@@ -401,24 +452,8 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
 
     setState(() => _following = true);
     try {
-      // 专辑数量只用于展示，音源接口失败时按 0 记录，不影响本地关注。
-      var albumCount = 0;
-      try {
-        final manager = ref.read(musicSourceManagerProvider);
-        if (_caps.info) {
-          final intro = await manager.getArtistInfo(item);
-          albumCount = intro?.albumCount ?? 0;
-        }
-        if (albumCount == 0 && _caps.albumList) {
-          final albums = await manager.getArtistAlbums(item, page: 1);
-          albumCount = albums.total ?? albums.items.length;
-        }
-      } catch (e) {
-        debugPrint('[CollectionDetailPage] 获取专辑数量失败，按 0 处理: $e');
-      }
-      final songCount = item.worksNum > 0
-          ? item.worksNum
-          : (_total ?? _songs.length);
+      final albumCount = await _fetchAlbumCount(item);
+      final songCount = await _fetchSongCount(item);
       await notifier.follow(
         FollowedArtist(
           id: id,
