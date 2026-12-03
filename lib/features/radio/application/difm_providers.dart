@@ -68,6 +68,9 @@ final difmActiveChannelProvider = StateProvider<DifmChannel?>((ref) => null);
 /// 最近一次获取 DI.FM 播放地址失败的原因，供界面提示。
 final difmLastErrorProvider = StateProvider<String?>((ref) => null);
 
+/// 正在获取 DI.FM 播放地址（卡片显示转圈，与普通电台起播一致）。
+final difmStartingProvider = StateProvider<bool>((ref) => false);
+
 String? _channelKeyOfSongId(String? id) {
   if (id == null || !id.startsWith(_songIdPrefix)) return null;
   final value = id.substring(_songIdPrefix.length);
@@ -160,6 +163,8 @@ class DifmPlaybackController extends Notifier<void> {
     _nextRetryAt = null;
     ref.read(difmActiveChannelProvider.notifier).state = channel;
     ref.read(difmLastErrorProvider.notifier).state = null;
+    final starting = ref.read(difmStartingProvider.notifier);
+    starting.state = true;
     final api = ref.read(difmApiProvider);
     try {
       final session = await api.session();
@@ -170,6 +175,8 @@ class DifmPlaybackController extends Notifier<void> {
       // pub*.di.fm 主机已失效，兜底只会把真正的错误藏起来；这里记录原因。
       ref.read(difmLastErrorProvider.notifier).state = '$error';
       return false;
+    } finally {
+      starting.state = false;
     }
   }
 

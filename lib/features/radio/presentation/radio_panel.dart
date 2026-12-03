@@ -235,6 +235,14 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
     final selection = ref.watch(difmSelectionProvider);
     final currentKey = ref.watch(currentDifmChannelProvider);
     final cover = selection?.displayCover.trim() ?? '';
+    final starting = ref.watch(difmStartingProvider);
+    final isPlaying = ref.watch(
+      playbackControllerProvider.select((state) => state.isPlaying),
+    );
+    final isLoading = ref.watch(
+      playbackControllerProvider.select((state) => state.isLoading),
+    );
+    final isCurrent = currentKey != null && currentKey == selection?.channelKey;
     final playing = currentKey != null;
 
     Widget coverImage() {
@@ -261,9 +269,11 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
       child: Material(
         color: colors.surface,
         child: InkWell(
-          onTap: selection == null
-              ? () => showDifmStationSheet(context, colors)
-              : _playSelectedDifm,
+          onTap: starting
+              ? null
+              : (selection == null
+                    ? () => showDifmStationSheet(context, colors)
+                    : _playSelectedDifm),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -279,6 +289,40 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
                   ),
                 ),
               ),
+              // 与普通电台一致：正在播放 / 缓冲时压暗并显示播放图标。
+              if (isCurrent && !starting && (isPlaying || isLoading))
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: _cardDimAlpha),
+                    ),
+                  ),
+                ),
+              if (isCurrent && !starting)
+                _buildNowPlayingBadge(
+                  colors,
+                  isPlaying: isPlaying,
+                  isLoading: isLoading,
+                ),
+              // 取签名地址的等待期间显示转圈。
+              if (starting)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: _cardDimAlpha),
+                      child: const Center(
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               Positioned(
                 top: 2,
                 right: 2,

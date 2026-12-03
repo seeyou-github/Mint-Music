@@ -6,7 +6,6 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_surface.dart';
 import '../../../core/theme/theme_provider.dart';
 import '../../../shared/services/image_picker_service.dart';
-import '../../../shared/widgets/music_cover_image.dart';
 import '../application/difm_providers.dart';
 
 /// 从底部向上弹出的 DI.FM 频道选择弹层。
@@ -305,19 +304,19 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
     final track = tracks[channel.key];
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: channel.coverUrl.isEmpty
-              ? Icon(Icons.radio, color: colors.textHint)
-              : MusicCoverImage(
-                  url: channel.coverUrl,
-                  width: 44,
-                  height: 44,
-                  errorWidget: Icon(Icons.radio, color: colors.textHint),
-                ),
+      // 选择弹框只列频道名和当前曲目，不加载封面；封面等选中后
+      // 由电台卡片负责获取并永久缓存。
+      leading: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: colors.dialogSurfaceVariant,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Icon(
+          Icons.radio,
+          size: 22,
+          color: playing ? colors.primary : colors.textHint,
         ),
       ),
       title: Text(
