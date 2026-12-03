@@ -8,30 +8,34 @@ import '../../player/application/playback_controller.dart';
 import '../../player/domain/models/playback_state.dart';
 import '../../player/domain/models/song.dart';
 import '../data/difm_api.dart';
+import '../data/difm_catalog_cache.dart';
 import '../data/difm_selection_store.dart';
 import '../data/radio_cover_cache.dart';
 
 export '../data/difm_api.dart'
-    show DifmApi, DifmCategory, DifmChannel, DifmException, DifmTrack;
+    show DifmApi, DifmCategory, DifmChannel, DifmException;
+export '../data/difm_catalog_cache.dart' show DifmCatalog, DifmCatalogCache;
 export '../data/difm_selection_store.dart' show DifmSelection;
 
 final difmApiProvider = Provider<DifmApi>((ref) => DifmApi());
 
+/// 频道 + 分类的目录（30 天落盘缓存，见 [DifmCatalogCache]）。
+///
+/// 两个列表接口加起来 1.7MB，只有频道增删这种低频变动才需要重拉。
+final difmCatalogProvider = FutureProvider<DifmCatalog>((ref) async {
+  final cached = await DifmCatalogCache.read();
+  if (cached != null) return cached;
+  return DifmCatalogCache.fetch(ref.read(difmApiProvider));
+});
+
 /// DI.FM 的全部频道（约 119 个，含封面与简介）。
 final difmChannelsProvider = FutureProvider<List<DifmChannel>>((ref) async {
-  return ref.read(difmApiProvider).channels();
+  return (await ref.watch(difmCatalogProvider.future)).channels;
 });
 
 /// 频道分类，用于选择弹层里的分类筛选。
 final difmCategoriesProvider = FutureProvider<List<DifmCategory>>((ref) async {
-  return ref.read(difmApiProvider).channelCategories();
-});
-
-/// 所有频道的当前播放曲目。
-final difmNowPlayingProvider = FutureProvider<Map<String, DifmTrack>>((
-  ref,
-) async {
-  return ref.read(difmApiProvider).nowPlaying();
+  return (await ref.watch(difmCatalogProvider.future)).categories;
 });
 
 /// 某个频道的免费流地址。
@@ -240,7 +244,6 @@ class DifmPlaybackController extends Notifier<void> {
 
   List<Song> _buildSongs(DifmChannel channel, List<DifmPlayableTrack> tracks) {
     final quality = ref.read(playbackControllerProvider).currentQuality;
-    final live = ref.read(difmNowPlayingProvider).valueOrNull?[channel.key];
     // 封面优先用已永久缓存的本地文件，避免播放页再去请求 CDN。
     final cachedCover = ref.read(difmSelectionProvider)?.coverPath?.trim();
     // 频道封面：曲目自己没有封面时用它兜底。
@@ -251,9 +254,7 @@ class DifmPlaybackController extends Notifier<void> {
         .map((track) {
           return Song(
             id: '$_songIdPrefix${channel.key}#${track.id}',
-            title: track.title.isNotEmpty
-                ? track.title
-                : (live?.title ?? channel.name),
+            title: track.title.isNotEmpty ? track.title : channel.name,
             artist: track.artist.isNotEmpty ? track.artist : 'DI.FM',
             album: 'DI.FM 网络电台',
             duration: track.duration.inSeconds,

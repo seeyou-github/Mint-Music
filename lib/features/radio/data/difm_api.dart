@@ -205,31 +205,11 @@ class DifmApi {
     return result;
   }
 
-  /// 各频道当前播放的曲目，按频道 key 索引。
-  Future<Map<String, DifmTrack>> nowPlaying() async {
-    final cfg = await _cfg();
-    final response = await _api.get(
-      _url(cfg, cfg.endpoint('nowPlaying')),
-      headers: _headers(cfg),
-    );
-    if (response.statusCode != 200) {
-      throw DifmException('获取 DI.FM 曲目信息失败（HTTP ${response.statusCode}）');
-    }
-    final data = response.data;
-    if (data is! List) return const {};
-    final result = <String, DifmTrack>{};
-    for (final item in data) {
-      if (item is! Map) continue;
-      final key = '${item['channel_key'] ?? ''}';
-      final track = item['track'];
-      if (key.isEmpty || track is! Map) continue;
-      result[key] = DifmTrack.fromJson(Map<String, dynamic>.from(track));
-    }
-    return result;
-  }
-
   /// 频道分类。接口里带 `meta: true` 的是 Popular / New 这类元分类，
   /// 选频道时用普通流派分类就够了。
+  ///
+  /// 注意：接口会为每个分类内嵌完整频道数组（整包 1.4MB），这里只取
+  /// id/key/name/meta，成员关系由调用方用频道的 `channel_filter_ids` 反推。
   Future<List<DifmCategory>> channelCategories() async {
     final cfg = await _cfg();
     final response = await _api.get(
@@ -308,7 +288,8 @@ class DifmChannel {
 
   factory DifmChannel.fromJson(Map<String, dynamic> json) {
     final cover = _imageUrl(json['images']);
-    final rawCategories = json['channel_filter_ids'];
+    // 缓存文件里存的是拍平后的字段，接口返回的是原始结构，两种都认。
+    final rawCategories = json['channel_filter_ids'] ?? json['categoryIds'];
     return DifmChannel(
       id: int.tryParse('${json['id'] ?? ''}') ?? 0,
       key: '${json['key'] ?? ''}',
@@ -316,7 +297,7 @@ class DifmChannel {
       description: '${json['description_short'] ?? json['description'] ?? ''}',
       coverUrl: cover.isNotEmpty
           ? cover
-          : _normalizeImageUrl(json['asset_url']),
+          : _normalizeImageUrl(json['coverUrl'] ?? json['asset_url']),
       categoryIds: rawCategories is List
           ? rawCategories
                 .map((e) => int.tryParse('$e'))
@@ -325,6 +306,16 @@ class DifmChannel {
           : const [],
     );
   }
+
+  /// 落盘缓存用（字段与 [DifmChannel.fromJson] 的兼容分支对应）。
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'key': key,
+    'name': name,
+    'description': description,
+    'coverUrl': coverUrl,
+    'categoryIds': categoryIds,
+  };
 }
 
 /// 网页播放器的临时会话，只在内存里使用，不要持久化。
@@ -374,59 +365,42 @@ class DifmCategory {
   final String key;
   final String name;
   final bool meta;
+
+  /// 该分类下的频道 id。
+  ///
+  /// 接口里每个分类都内嵌了完整频道对象（17 条 × 最多 101 个，共 1.4MB），
+  /// 这里**不再解析**那部分：成员关系改由 `/channels` 响应里每个频道的
+  /// `channel_filter_ids` 反推（见 `DifmCatalogCache`），结果与内嵌数组一致。
   final Set<int> channelIds;
 
+  DifmCategory copyWith({Set<int>? channelIds}) => DifmCategory(
+    id: id,
+    key: key,
+    name: name,
+    meta: meta,
+    channelIds: channelIds ?? this.channelIds,
+  );
+
   factory DifmCategory.fromJson(Map<String, dynamic> json) {
-    final channels = json['channels'];
+    final rawIds = json['channelIds'];
     return DifmCategory(
       id: int.tryParse('${json['id'] ?? ''}') ?? 0,
       key: '${json['key'] ?? ''}',
       name: '${json['name'] ?? ''}',
       meta: json['meta'] == true,
-      channelIds: channels is List
-          ? channels
-                .whereType<Map>()
-                .map((e) => int.tryParse('${e['id'] ?? ''}'))
-                .whereType<int>()
-                .toSet()
-          : <int>{},
+      channelIds: rawIds is List
+          ? rawIds.map((e) => int.tryParse('$e')).whereType<int>().toSet()
+          : const <int>{},
     );
   }
-}
 
-/// 频道当前播放的曲目。
-class DifmTrack {
-  const DifmTrack({
-    required this.id,
-    required this.artist,
-    required this.title,
-    required this.startAt,
-    required this.duration,
-  });
-
-  final int id;
-  final String artist;
-  final String title;
-
-  /// 曲目开始的本地时间（由接口给出带时区的 ISO 字符串）。
-  final DateTime? startAt;
-  final Duration duration;
-
-  String get display => [artist, title].where((e) => e.isNotEmpty).join(' - ');
-
-  factory DifmTrack.fromJson(Map<String, dynamic> json) {
-    final rawStart = json['start_time']?.toString();
-    final rawDuration = json['duration'];
-    return DifmTrack(
-      id: int.tryParse('${json['id'] ?? ''}') ?? 0,
-      artist: '${json['display_artist'] ?? ''}',
-      title: '${json['display_title'] ?? ''}',
-      startAt: rawStart == null ? null : DateTime.tryParse(rawStart),
-      duration: Duration(
-        seconds: (double.tryParse('$rawDuration') ?? 0).round(),
-      ),
-    );
-  }
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'key': key,
+    'name': name,
+    'meta': meta,
+    'channelIds': channelIds.toList(growable: false),
+  };
 }
 
 /// 把接口给的图片地址规范化成可直接加载的 https 地址。

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -95,6 +96,7 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
   String _query = '';
   String? _categoryKey;
   bool _busy = false;
+  bool _refreshing = false;
 
   @override
   void dispose() {
@@ -107,7 +109,6 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
     final colors = ref.watch(themeColorsProvider);
     final channels = ref.watch(difmChannelsProvider);
     final categories = ref.watch(difmCategoriesProvider);
-    final tracks = ref.watch(difmNowPlayingProvider).valueOrNull ?? const {};
     final currentKey = ref.watch(currentDifmChannelProvider);
     final height = MediaQuery.sizeOf(context).height * 0.75;
 
@@ -135,6 +136,24 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
                       color: colors.textPrimary,
                     ),
                   ),
+                ),
+                IconButton(
+                  onPressed: _refreshing ? null : _refreshCatalog,
+                  tooltip: context.tr('刷新频道列表'),
+                  icon: _refreshing
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.primary,
+                          ),
+                        )
+                      : Icon(
+                          Icons.refresh,
+                          color: colors.textSecondary,
+                          size: 22,
+                        ),
                 ),
                 IconButton(
                   onPressed: () => Navigator.pop(context),
@@ -213,12 +232,8 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
                   ),
                   itemCount: visible.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 2),
-                  itemBuilder: (context, index) => _buildChannelTile(
-                    colors,
-                    visible[index],
-                    tracks,
-                    currentKey,
-                  ),
+                  itemBuilder: (context, index) =>
+                      _buildChannelTile(colors, visible[index], currentKey),
                 );
               },
               loading: () => Center(
@@ -253,43 +268,50 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
     if (visible.isEmpty) return const SizedBox(height: 4);
     return SizedBox(
       height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-        itemCount: visible.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
-        itemBuilder: (context, index) {
-          final key = index == 0 ? null : visible[index - 1].key;
-          final name = index == 0
-              ? context.tr('全部')
-              : context.tr(visible[index - 1].name);
-          final selected = _categoryKey == key;
-          return GestureDetector(
-            onTap: () => setState(() => _categoryKey = key),
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? activeChipColor(colors)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  name,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: selected ? colors.primary : colors.textSecondary,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+      // 分类栏在桌面端也要能用鼠标左右拖动：Flutter 默认的 ScrollBehavior
+      // 不允许鼠标拖动滚动视图，分类一多后面的就滑不到。
+      child: ScrollConfiguration(
+        behavior: const _DragAnywhereScrollBehavior(),
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          itemCount: visible.length + 1,
+          separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
+          itemBuilder: (context, index) {
+            final key = index == 0 ? null : visible[index - 1].key;
+            final name = index == 0
+                ? context.tr('全部')
+                : context.tr(visible[index - 1].name);
+            final selected = _categoryKey == key;
+            return GestureDetector(
+              onTap: () => setState(() => _categoryKey = key),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? activeChipColor(colors)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    name,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: selected ? colors.primary : colors.textSecondary,
+                      fontWeight: selected
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                    ),
                   ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -297,14 +319,12 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
   Widget _buildChannelTile(
     ThemeColors colors,
     DifmChannel channel,
-    Map<String, DifmTrack> tracks,
     String? currentKey,
   ) {
     final playing = currentKey == channel.key;
-    final track = tracks[channel.key];
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      // 选择弹框只列频道名和当前曲目，不加载封面；封面等选中后
+      // 选择弹框只列频道名，不加载封面、也不查「正在播放」；封面等选中后
       // 由电台卡片负责获取并永久缓存。
       leading: Container(
         width: 44,
@@ -329,12 +349,6 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
           fontWeight: playing ? FontWeight.w600 : FontWeight.normal,
         ),
       ),
-      subtitle: Text(
-        track?.display ?? channel.description,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 12, color: colors.textSecondary),
-      ),
       trailing: _busy
           ? null
           : Icon(
@@ -344,6 +358,27 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
             ),
       onTap: _busy ? null : () => _select(channel),
     );
+  }
+
+  /// 手动刷新频道目录（弹框右上角）。
+  ///
+  /// 先强制拉取并写缓存，成功后再让 provider 重新读缓存；网络失败时旧缓存
+  /// 原样保留，不会把用户晾在空列表里。
+  Future<void> _refreshCatalog() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await DifmCatalogCache.fetch(ref.read(difmApiProvider));
+      ref.invalidate(difmCatalogProvider);
+    } catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text(messenger.context.tr('刷新失败：$error'))),
+      );
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
 
   Future<void> _select(DifmChannel channel) async {
@@ -374,4 +409,21 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
       );
     }
   }
+}
+
+/// 允许用鼠标拖动滚动（分类栏）。
+///
+/// Flutter 默认的 [MaterialScrollBehavior] 在桌面端只认滚轮 / 触控板，
+/// 鼠标按住拖动不会滚动，导致分类一多就滑不到后面的项。
+class _DragAnywhereScrollBehavior extends MaterialScrollBehavior {
+  const _DragAnywhereScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+  };
 }

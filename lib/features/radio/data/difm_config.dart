@@ -53,7 +53,6 @@ class DifmConfig {
     endpoints: {
       'channels': '/channels',
       'categories': '/channel_filters',
-      'nowPlaying': '/currently_playing',
       'routine': '/routines/channel/{id}',
       'listen': '/listen/{quality}/{key}',
     },
