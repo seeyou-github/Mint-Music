@@ -42,18 +42,35 @@ class DifmApi {
   /// 高音质/正常播放走的是 `content.audioaddict.com` 的签名音频地址，
   /// 拿它需要先有 `audio_token`（query 参数）和 `session_key`（请求头）。
   Future<DifmSession> session() async {
-    final html = await _api.getPlainText('https://www.di.fm/');
-    if (html == null || html.isEmpty) {
-      throw const DifmException('无法读取 di.fm 首页');
+    // 首页偶尔会返回 Cloudflare 验证页（HTTP 200 但没有 di.app.start 配置），
+    // 用桌面浏览器请求头并重试几次；移动 UA 更容易被拦。
+    const headers = {
+      'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36',
+      'Accept':
+          'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final html = await _api.getPlainText(
+        'https://www.di.fm/',
+        headers: headers,
+      );
+      if (html != null && html.isNotEmpty) {
+        String? field(String name) =>
+            RegExp('"$name":"([^"]+)"').firstMatch(html)?.group(1);
+        final sessionKey = field('session_key');
+        final audioToken = field('audio_token');
+        if (sessionKey != null && audioToken != null) {
+          return DifmSession(sessionKey: sessionKey, audioToken: audioToken);
+        }
+      }
+      if (attempt < 4) {
+        await Future<void>.delayed(Duration(milliseconds: 600 * (attempt + 1)));
+      }
     }
-    String? field(String name) =>
-        RegExp('"$name":"([^"]+)"').firstMatch(html)?.group(1);
-    final sessionKey = field('session_key');
-    final audioToken = field('audio_token');
-    if (sessionKey == null || audioToken == null) {
-      throw const DifmException('无法获取 DI.FM 会话信息，请稍后重试');
-    }
-    return DifmSession(sessionKey: sessionKey, audioToken: audioToken);
+    throw const DifmException('无法获取 DI.FM 会话信息（首页可能触发了验证），请稍后重试');
   }
 
   /// 取一个频道的播放列表（routine）。
