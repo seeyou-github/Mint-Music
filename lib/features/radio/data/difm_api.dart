@@ -1,5 +1,35 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+
 import '../../../core/network/music_api_service.dart';
 import 'difm_config.dart';
+
+/// 一次 DI.FM 请求的调试快照（仅内存，失败弹框展示用）。
+class DifmExchange {
+  const DifmExchange({this.request = '', this.response = ''});
+
+  static const DifmExchange empty = DifmExchange();
+
+  /// 请求方法 / 地址 / 请求头。
+  final String request;
+
+  /// HTTP 状态 + 响应正文（超长会截断）。
+  final String response;
+}
+
+/// DI.FM 起播失败的完整上下文：请求、接口返回、错误原因。
+class DifmFailure {
+  const DifmFailure({
+    required this.request,
+    required this.response,
+    required this.reason,
+  });
+
+  final String request;
+  final String response;
+  final String reason;
+}
 
 /// DI.FM（AudioAddict 网络）的公开接口客户端。
 ///
@@ -48,10 +78,68 @@ class DifmApi {
   /// 拼接口地址（`path` 是配置里的路径模板，已替换好占位符）。
   String _url(DifmConfig cfg, String path) => '${cfg.apiBaseUrl}$path';
 
+  /// 最近一次请求 / 响应快照，失败时由播放器读取并展示在错误弹框里。
+  DifmExchange lastExchange = DifmExchange.empty;
+
+  /// 响应正文最多保留多少字符：routines 一般十几 KB，够定位问题又不撑爆弹框。
+  static const int _maxDebugChars = 12000;
+
+  void _recordRequest(
+    String method,
+    String url,
+    Map<String, dynamic>? headers,
+  ) {
+    final headerText = headers == null || headers.isEmpty
+        ? '（无）'
+        : headers.entries.map((e) => '${e.key}: ${e.value}').join('\n');
+    lastExchange = DifmExchange(request: '$method $url\n\n请求头：\n$headerText');
+  }
+
+  void _recordResponse(int? statusCode, Object? body, {String? statusText}) {
+    final status = statusCode == null
+        ? (statusText ?? 'HTTP 状态未知')
+        : 'HTTP $statusCode';
+    final text = _debugText(body);
+    final clipped = text.length <= _maxDebugChars
+        ? text
+        : '${text.substring(0, _maxDebugChars)}\n'
+              '…（已截断，原长 ${text.length} 字符）';
+    lastExchange = DifmExchange(
+      request: lastExchange.request,
+      response: '$status\n\n$clipped',
+    );
+  }
+
+  /// 发 GET 并记录请求 / 响应；异常时也把「没有响应」记下来再抛出。
+  Future<Response<dynamic>> _debugGet(
+    String url, {
+    Map<String, dynamic>? headers,
+  }) async {
+    _recordRequest('GET', url, headers);
+    try {
+      final response = await _api.get(url, headers: headers);
+      _recordResponse(response.statusCode, response.data);
+      return response;
+    } catch (error) {
+      _recordResponse(null, '请求异常：$error', statusText: '请求失败，没有拿到 HTTP 响应');
+      rethrow;
+    }
+  }
+
+  static String _debugText(Object? body) {
+    if (body == null) return '（空）';
+    if (body is String) return body;
+    try {
+      return jsonEncode(body);
+    } catch (_) {
+      return '$body';
+    }
+  }
+
   /// 频道。
   Future<List<DifmChannel>> channels() async {
     final cfg = await _cfg();
-    final response = await _api.get(
+    final response = await _debugGet(
       _url(cfg, cfg.endpoint('channels')),
       headers: _headers(cfg),
     );
@@ -89,7 +177,13 @@ class DifmApi {
     });
     final attempts = cfg.sessionAttempts < 1 ? 1 : cfg.sessionAttempts;
     for (var attempt = 0; attempt < attempts; attempt++) {
+      _recordRequest('GET', cfg.homeUrl, headers);
       final html = await _api.getPlainText(cfg.homeUrl, headers: headers);
+      _recordResponse(
+        null,
+        html ?? '（无响应或请求失败）',
+        statusText: '首页响应（此请求不返回 HTTP 状态码）',
+      );
       if (html != null && html.isNotEmpty) {
         String? field(String name) =>
             RegExp('"$name":"([^"]+)"').firstMatch(html)?.group(1);
@@ -152,7 +246,7 @@ class DifmApi {
         '_': DateTime.now().millisecondsSinceEpoch.toString(),
       },
     );
-    final response = await _api.get(
+    final response = await _debugGet(
       uri.toString(),
       headers: _headers(cfg, {
         'X-Session-Key': session.sessionKey,
@@ -212,7 +306,7 @@ class DifmApi {
   /// id/key/name/meta，成员关系由调用方用频道的 `channel_filter_ids` 反推。
   Future<List<DifmCategory>> channelCategories() async {
     final cfg = await _cfg();
-    final response = await _api.get(
+    final response = await _debugGet(
       _url(cfg, cfg.endpoint('categories')),
       headers: _headers(cfg),
     );
@@ -240,7 +334,7 @@ class DifmApi {
         .endpoint('listen')
         .replaceAll('{quality}', quality ?? cfg.streamQuality)
         .replaceAll('{key}', Uri.encodeComponent(channelKey));
-    final response = await _api.get(_url(cfg, path), headers: _headers(cfg));
+    final response = await _debugGet(_url(cfg, path), headers: _headers(cfg));
     if (response.statusCode != 200) return const [];
     final data = response.data;
     if (data is! List) return const [];

@@ -69,8 +69,8 @@ const String _songIdPrefix = 'difm:';
 /// 本次 DI.FM 播放正在收听的频道（仅内存，用于队列播完后取下一轮）。
 final difmActiveChannelProvider = StateProvider<DifmChannel?>((ref) => null);
 
-/// 最近一次获取 DI.FM 播放地址失败的原因，供界面提示。
-final difmLastErrorProvider = StateProvider<String?>((ref) => null);
+/// 最近一次 DI.FM 起播失败的完整上下文（请求 / 响应 / 原因），供错误弹框展示。
+final difmLastFailureProvider = StateProvider<DifmFailure?>((ref) => null);
 
 /// 正在获取 DI.FM 播放地址（卡片显示转圈，与普通电台起播一致）。
 final difmStartingProvider = StateProvider<bool>((ref) => false);
@@ -166,35 +166,71 @@ class DifmPlaybackController extends Notifier<void> {
   Future<bool> play(DifmChannel channel) async {
     _nextRetryAt = null;
     ref.read(difmActiveChannelProvider.notifier).state = channel;
-    ref.read(difmLastErrorProvider.notifier).state = null;
+    ref.read(difmLastFailureProvider.notifier).state = null;
     final starting = ref.read(difmStartingProvider.notifier);
     starting.state = true;
     final api = ref.read(difmApiProvider);
     List<DifmPlayableTrack> playable;
     try {
       playable = await api.tracks(channel.id);
-    } catch (error) {
-      // pub*.di.fm 主机已失效，兜底只会把真正的错误藏起来；这里记录原因。
-      ref.read(difmLastErrorProvider.notifier).state = '$error';
+    } catch (error, stack) {
+      // pub*.di.fm 主机已失效，兜底只会把真正的错误藏起来；这里记录完整上下文。
+      _reportFailure(api, error, stack);
       return false;
     } finally {
       starting.state = false;
     }
     if (playable.isEmpty) {
-      ref.read(difmLastErrorProvider.notifier).state = 'DI.FM 没有返回可播放的曲目';
+      _reportFailure(
+        api,
+        const DifmException('接口返回了空曲目（tracks 为空，或 content.assets 没有可用地址）'),
+      );
       return false;
     }
-    return _playTracks(channel, playable);
+    try {
+      final played = await _playTracks(channel, playable);
+      if (!played) {
+        _reportFailure(api, const DifmException('曲目解析后没有可播放的歌曲'));
+      }
+      return played;
+    } catch (error, stack) {
+      _reportFailure(api, error, stack);
+      return false;
+    }
   }
 
   /// 播放当前选中的频道（卡片下次直接点时使用）。
   Future<bool> playSelected() async {
     final selection = ref.read(difmSelectionProvider);
     if (selection == null || selection.channelKey.isEmpty) return false;
-    final channels = await ref.read(difmChannelsProvider.future);
-    final channel = channels.where((e) => e.key == selection.channelKey);
-    if (channel.isEmpty) return false;
-    return play(channel.first);
+    final api = ref.read(difmApiProvider);
+    try {
+      final channels = await ref.read(difmChannelsProvider.future);
+      final channel = channels.where((e) => e.key == selection.channelKey);
+      if (channel.isEmpty) {
+        _reportFailure(api, DifmException('频道目录里找不到 ${selection.channelKey}'));
+        return false;
+      }
+      return await play(channel.first);
+    } catch (error, stack) {
+      _reportFailure(api, error, stack);
+      return false;
+    }
+  }
+
+  /// 把异常和最近一次请求 / 响应打包，供界面弹框展示。
+  void _reportFailure(DifmApi api, Object error, [StackTrace? stack]) {
+    final exchange = api.lastExchange;
+    final message = error is DifmException ? error.message : '$error';
+    var reason = stack == null ? message : '$message\n\n$stack';
+    if (reason.length > 4000) {
+      reason = '${reason.substring(0, 4000)}\n…（已截断）';
+    }
+    ref.read(difmLastFailureProvider.notifier).state = DifmFailure(
+      request: exchange.request.isEmpty ? '无：失败前没有记录到请求。' : exchange.request,
+      response: exchange.response.isEmpty ? '无：请求没有拿到响应数据。' : exchange.response,
+      reason: reason.trim().isEmpty ? '未知错误' : reason,
+    );
   }
 
   /// 队列快播完时，继续取下一轮曲目接到后面。

@@ -8,6 +8,7 @@ import '../../../core/theme/app_surface.dart';
 import '../../../core/theme/theme_provider.dart';
 import '../../../shared/services/image_picker_service.dart';
 import '../application/difm_providers.dart';
+import 'difm_error_dialog.dart';
 
 /// 从底部向上弹出的 DI.FM 频道选择弹层。
 ///
@@ -393,20 +394,20 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
     if (!mounted) return;
     setState(() => _busy = false);
     final colors = ref.read(themeColorsProvider);
-    final messenger = ScaffoldMessenger.of(context);
-    final message = context.tr('已保存频道，但无法获取播放地址');
+    // 本页关闭后还要用导航器上下文弹错误框，所以 pop 前先拿住。
+    final navigator = Navigator.of(context, rootNavigator: true);
 
     if (!coverOk) {
       await showDifmCoverFallbackDialog(context, colors);
-      if (mounted) Navigator.pop(context);
+      if (mounted) navigator.pop();
       return;
     }
-    Navigator.pop(context);
+    navigator.pop();
     if (!played) {
-      final reason = ref.read(difmLastErrorProvider);
-      messenger.showSnackBar(
-        SnackBar(content: Text(reason == null ? message : '$message：$reason')),
-      );
+      final failure = ref.read(difmLastFailureProvider);
+      if (failure != null) {
+        await showDifmErrorDialog(navigator.context, colors, failure);
+      }
     }
   }
 }

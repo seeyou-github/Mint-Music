@@ -14,6 +14,7 @@ import '../../player/application/playback_controller.dart';
 import '../application/difm_providers.dart';
 import '../application/radio_providers.dart';
 import '../application/radio_session.dart';
+import 'difm_error_dialog.dart';
 import 'difm_station_sheet.dart';
 import 'radio_category_manager_sheet.dart';
 import 'radio_edit_page.dart';
@@ -424,11 +425,14 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
         .read(difmPlaybackControllerProvider.notifier)
         .playSelected();
     if (!mounted || ok) return;
-    final reason = ref.read(difmLastErrorProvider);
-    final base = context.tr('无法获取该频道的播放地址');
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(reason == null ? base : '$base：$reason')),
-    );
+    final failure = ref.read(difmLastFailureProvider);
+    if (failure != null) {
+      await showDifmErrorDialog(
+        context,
+        ref.read(themeColorsProvider),
+        failure,
+      );
+    }
   }
 
   /// 编辑电台入口：给 DI.FM 卡片手动指定一张永久保存的封面。
