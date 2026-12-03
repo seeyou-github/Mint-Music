@@ -41,10 +41,14 @@ class DifmConfig {
   static const DifmConfig fallback = DifmConfig(
     homeUrl: 'https://www.di.fm/',
     apiBaseUrl: 'https://api.audioaddict.com/v1/di',
-    // 不能伪装浏览器：首页的 Cloudflare 会拦「自称 Chrome 但没有 JS 能力」
-    // 的请求（403 Just a moment...），而且 api.audioaddict.com 会把会话和
-    // 取会话时的 UA 绑定，换成别的 UA 调 routines 就 403 Invalid Session。
-    userAgent: 'MintMusic/1.0 (Flutter; DI.FM client)',
+    // 必须伪装成浏览器：AudioAddict 只给「像浏览器」的 UA 下发签名音频地址，
+    // 自报 MintMusic 的 UA 虽然 routine 仍返回曲目，但每条曲目的 content 都是
+    // 空对象（`is_show_asset: false`），解析出来就是 0 首可播放曲目。
+    // 注意 UA 必须全流程一致：首页取会话、channels、routines 都用它，否则
+    // 会话会因为「与取会话时的 UA 不一致」被判成 403 Invalid Session。
+    userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36',
     sessionKeyField: 'session_key',
     audioTokenField: 'audio_token',
     sessionCacheMinutes: 10,
