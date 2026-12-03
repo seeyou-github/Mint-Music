@@ -380,9 +380,11 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
         .read(difmPlaybackControllerProvider.notifier)
         .playSelected();
     if (!mounted || ok) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.tr('无法获取该频道的播放地址'))));
+    final reason = ref.read(difmLastErrorProvider);
+    final base = context.tr('无法获取该频道的播放地址');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(reason == null ? base : '$base：$reason')),
+    );
   }
 
   /// 编辑电台入口：给 DI.FM 卡片手动指定一张永久保存的封面。

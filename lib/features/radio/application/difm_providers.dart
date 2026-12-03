@@ -65,6 +65,9 @@ const String _songIdPrefix = 'difm:';
 /// 本次 DI.FM 播放正在收听的频道（仅内存，用于队列播完后取下一轮）。
 final difmActiveChannelProvider = StateProvider<DifmChannel?>((ref) => null);
 
+/// 最近一次获取 DI.FM 播放地址失败的原因，供界面提示。
+final difmLastErrorProvider = StateProvider<String?>((ref) => null);
+
 String? _channelKeyOfSongId(String? id) {
   if (id == null || !id.startsWith(_songIdPrefix)) return null;
   final value = id.substring(_songIdPrefix.length);
@@ -156,16 +159,18 @@ class DifmPlaybackController extends Notifier<void> {
   Future<bool> play(DifmChannel channel) async {
     _nextRetryAt = null;
     ref.read(difmActiveChannelProvider.notifier).state = channel;
+    ref.read(difmLastErrorProvider.notifier).state = null;
     final api = ref.read(difmApiProvider);
     try {
       final session = await api.session();
       final playable = await api.routineTracks(channel.id, session);
       if (playable.isNotEmpty) return _playTracks(channel, playable);
-    } catch (_) {
-      // 老接口兜底：部分网络下仍能拿到 pub*.di.fm 流。
+      throw const DifmException('DI.FM 没有返回可播放的曲目');
+    } catch (error) {
+      // pub*.di.fm 主机已失效，兜底只会把真正的错误藏起来；这里记录原因。
+      ref.read(difmLastErrorProvider.notifier).state = '$error';
+      return false;
     }
-    final url = await api.streamUrl(channel.key);
-    return _play(channel, url);
   }
 
   /// 播放当前选中的频道（卡片下次直接点时使用）。
@@ -227,6 +232,11 @@ class DifmPlaybackController extends Notifier<void> {
   List<Song> _buildSongs(DifmChannel channel, List<DifmPlayableTrack> tracks) {
     final quality = ref.read(playbackControllerProvider).currentQuality;
     final live = ref.read(difmNowPlayingProvider).valueOrNull?[channel.key];
+    // 封面优先用已永久缓存的本地文件，避免播放页再去请求 CDN。
+    final cachedCover = ref.read(difmSelectionProvider)?.coverPath?.trim();
+    final cover = (cachedCover == null || cachedCover.isEmpty)
+        ? channel.coverUrl
+        : cachedCover;
     return tracks
         .map((track) {
           return Song(
@@ -237,7 +247,7 @@ class DifmPlaybackController extends Notifier<void> {
             artist: track.artist.isNotEmpty ? track.artist : 'DI.FM',
             album: 'DI.FM 网络电台',
             duration: track.duration.inSeconds,
-            coverUrl: channel.coverUrl,
+            coverUrl: cover,
             sourceUrl: track.url,
             sourceQuality: quality,
             source: 'difm',
@@ -261,36 +271,6 @@ class DifmPlaybackController extends Notifier<void> {
     await ref
         .read(playbackControllerProvider.notifier)
         .setQueue(songs, userInitiated: false);
-    return true;
-  }
-
-  Future<bool> _play(DifmChannel channel, String url) async {
-    if (url.isEmpty) return false;
-
-    final tracks = ref.read(difmNowPlayingProvider).valueOrNull;
-    final track = tracks?[channel.key];
-    final quality = ref.read(playbackControllerProvider).currentQuality;
-
-    final song = Song(
-      id: '$_songIdPrefix${channel.key}',
-      title: track?.title ?? channel.name,
-      artist: track?.artist ?? 'DI.FM',
-      album: 'DI.FM 网络电台',
-      duration: track?.duration.inSeconds ?? 0,
-      coverUrl: channel.coverUrl,
-      // 流地址已经解析好，不要再交给插件音源处理。
-      sourceUrl: url,
-      sourceQuality: quality,
-      source: 'difm',
-    );
-    PlaybackContext.instance.set(
-      PlaybackSourceType.radio,
-      id: song.id,
-      name: channel.name,
-    );
-    await ref.read(playbackControllerProvider.notifier).setQueue([
-      song,
-    ], userInitiated: false);
     return true;
   }
 }

@@ -369,7 +369,10 @@ class _DifmStationSheetState extends ConsumerState<DifmStationSheet> {
     }
     Navigator.pop(context);
     if (!played) {
-      messenger.showSnackBar(SnackBar(content: Text(message)));
+      final reason = ref.read(difmLastErrorProvider);
+      messenger.showSnackBar(
+        SnackBar(content: Text(reason == null ? message : '$message：$reason')),
+      );
     }
   }
 }

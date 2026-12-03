@@ -1644,6 +1644,9 @@ class PlaybackController extends StateNotifier<PlaybackState> {
         await _applyResumeTarget(song, resumeTarget, requestId: requestId);
       } catch (error) {
         if (_currentPlayRequestId != requestId) return;
+        if (_isPreparedStream(song)) {
+          _lastResolveError = _audioErrorText(error);
+        }
 
         // 数据源歌曲：这个播放源给的地址放不出来 → 标记该源失败，换下一个源。
         if (_musicSourceManager.dataSourcePluginIdForSong(song) != null) {
@@ -2728,6 +2731,11 @@ class PlaybackController extends StateNotifier<PlaybackState> {
       return detail.isEmpty ? base : '$base：$detail';
     }
 
+    // 预解析的直播流（DI.FM）不需要插件音源：失败时直接给出音频层原因，
+    // 否则会被误报成「没有第三方对应 difm 音源」。
+    if (_isPreparedStream(song)) {
+      return withDetail(tr('DI.FM 音频地址无法播放'));
+    }
     if (source == 'local') return tr('本地文件无法播放');
     // 数据源（只提供元数据）的失败提示本身就是完整说明（含「请在插件管理中
     // 设置其他音源」），不要再套一层「当前音源播放失败」。
