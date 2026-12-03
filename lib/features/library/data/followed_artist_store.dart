@@ -18,13 +18,17 @@ class FollowedArtistStore {
   /// 取消关注的墓碑保留时长：超过它就不再参与同步（与歌单墓碑一致）。
   static const Duration tombstoneTtl = Duration(days: 90);
 
+  /// 读取全部关注记录（含取消关注的墓碑）。
+  ///
+  /// 必须返回可修改列表：`follow` / `unfollow` 会直接在这个列表上增改，
+  /// 返回 `const []` 会让首次关注抛 `Cannot add to an unmodifiable list`。
   Future<List<FollowedArtist>> load() async {
     try {
       final prefs = await AppPreferences.getInstance();
       final raw = prefs.getString(key);
-      if (raw == null || raw.trim().isEmpty) return const [];
+      if (raw == null || raw.trim().isEmpty) return <FollowedArtist>[];
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
+      if (decoded is! List) return <FollowedArtist>[];
       return [
         for (final item in decoded)
           if (item is Map)
@@ -32,7 +36,7 @@ class FollowedArtistStore {
       ];
     } catch (e) {
       debugPrint('[FollowedArtistStore] 读取关注歌手失败: $e');
-      return const [];
+      return <FollowedArtist>[];
     }
   }
 
