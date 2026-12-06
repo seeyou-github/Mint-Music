@@ -401,9 +401,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
           if (albums.items.isNotEmpty) return albums.items.length;
         }
       } catch (e) {
-        debugPrint(
-          '[CollectionDetailPage] 获取专辑数量失败（第 ${attempt + 1} 次）: $e',
-        );
+        debugPrint('[CollectionDetailPage] 获取专辑数量失败（第 ${attempt + 1} 次）: $e');
       }
       // 两个接口都不可用时重试也不会有结果。
       if (!_caps.info && !_caps.albumList) break;
@@ -442,10 +440,13 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   Future<void> _toggleFollow() async {
     if (_following) return;
     final item = _item ?? widget.collection;
-    final id = FollowedArtist.buildId(item.source, item.id);
+    final platform = FollowedArtist.platformOf(item.source);
     final notifier = ref.read(followedArtistsProvider.notifier);
-    if (notifier.isFollowed(id)) {
-      await notifier.unfollow(id);
+    // 按「平台 + 歌手 id」判断是否已关注：同一平台在不同设备上装的插件不同，
+    // 插件 id 变了也不该被当成另一个歌手。
+    final existing = notifier.followedEntry(platform, item.id);
+    if (existing != null) {
+      await notifier.unfollow(existing.id);
       if (mounted) _toast(context.tr('已取消关注'));
       return;
     }
@@ -456,10 +457,10 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
       final songCount = await _fetchSongCount(item);
       await notifier.follow(
         FollowedArtist(
-          id: id,
           artistId: item.id,
           name: item.title,
-          source: item.source,
+          // 只记平台：插件 id 会随设备 / 版本变化，不能写进关注记录。
+          platform: FollowedArtist.platformOf(item.source),
           coverUrl: item.coverUrl ?? '',
           songCount: songCount,
           albumCount: albumCount,
@@ -568,7 +569,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     final followed =
         _isArtist &&
         (ref.watch(followedArtistsProvider).valueOrNull ?? const []).any(
-          (a) => a.id == FollowedArtist.buildId(item.source, item.id),
+          (a) => a.matches(FollowedArtist.platformOf(item.source), item.id),
         );
     // Android 上播放栏浮在页面内容之上：整块内容抬高，列表最后一行不被压住。
     // 抬高后分页条不再自己让位，避免出现双份空白。

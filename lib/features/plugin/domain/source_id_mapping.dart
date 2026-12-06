@@ -100,4 +100,34 @@ class SourceIdMapping {
     if (ascii.isNotEmpty) return ascii;
     return trimmed.isEmpty ? 'src' : trimmed;
   }
+
+  /// 两个平台 id 是否指向同一个音源平台。
+  ///
+  /// 各插件自己声明 platform 名称，同一个平台可能被写成 `bilibili` 和
+  /// `官方_Bilibili_音乐`（归一化后是 `bilibili` 与 `bilibili`…带尾巴）：
+  /// 「关注歌手」这类跨设备数据只记平台，落到另一台设备上要能认出这是
+  /// 同一个平台才能绑到本机装的插件，所以不能只比字符串是否相等。
+  ///
+  /// 规则：完全相等 → 已知别名相等（`qq` / `tx`）→ 归一化后相等 → 归一化后
+  /// 互为前缀（至少 4 个字符，避免 `wy` / `wyy` 这种短 id 误判）。
+  static bool samePlatform(String a, String b) {
+    final left = a.trim().toLowerCase();
+    final right = b.trim().toLowerCase();
+    if (left.isEmpty || right.isEmpty) return false;
+    if (left == right) return true;
+
+    final knownLeft = knownId(left);
+    final knownRight = knownId(right);
+    if (knownLeft != null && knownLeft == knownRight) return true;
+
+    final normLeft = _normalizeId(left);
+    final normRight = _normalizeId(right);
+    if (normLeft.isEmpty || normRight.isEmpty) return false;
+    if (normLeft == normRight) return true;
+    if (normLeft.length < 4 || normRight.length < 4) return false;
+    return normLeft.startsWith(normRight) || normRight.startsWith(normLeft);
+  }
+
+  static String _normalizeId(String value) =>
+      value.replaceAll(RegExp(r'[^a-z0-9]'), '');
 }

@@ -29,11 +29,27 @@ class FollowedArtistStore {
       if (raw == null || raw.trim().isEmpty) return <FollowedArtist>[];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return <FollowedArtist>[];
-      return [
+      final parsed = [
         for (final item in decoded)
           if (item is Map)
             FollowedArtist.fromJson(item.map((k, v) => MapEntry('$k', v))),
       ];
+      // 旧版本的 id 里带着插件 id，同一个歌手会存成多条（同步后两边各一条）；
+      // 不同插件把同一个平台写成不同名字时，同步回来也会是两条。现在 id 只按
+      // 平台算，读出来时顺手按「平台等价 + 歌手 id」合并，界面不再出现重复行。
+      final merged = <FollowedArtist>[];
+      for (final artist in parsed) {
+        if (artist.id.isEmpty) continue;
+        var index = merged.indexWhere(
+          (item) => item.matches(artist.platform, artist.artistId),
+        );
+        if (index < 0) {
+          merged.add(artist);
+          continue;
+        }
+        merged[index] = _newer(merged[index], artist);
+      }
+      return merged;
     } catch (e) {
       debugPrint('[FollowedArtistStore] 读取关注歌手失败: $e');
       return <FollowedArtist>[];
@@ -75,14 +91,22 @@ class FollowedArtistStore {
 
   /// 备份还原：用备份快照整体覆盖本地数据。
   Future<void> importSnapshot(List<FollowedArtist> artists) async {
-    final byId = <String, FollowedArtist>{};
+    final merged = <FollowedArtist>[];
     for (final artist in artists) {
-      if (artist.id.isNotEmpty) byId[artist.id] = artist;
+      if (artist.id.isEmpty) continue;
+      final index = merged.indexWhere(
+        (item) => item.matches(artist.platform, artist.artistId),
+      );
+      if (index < 0) {
+        merged.add(artist);
+        continue;
+      }
+      merged[index] = _newer(merged[index], artist);
     }
-    await saveAll(byId.values.toList());
+    await saveAll(merged);
   }
 
-  /// 合并远端快照：同 id 取 [updatedAt] 较新的一条（含取消关注的墓碑）。
+  /// 合并远端快照：同一个歌手取 [updatedAt] 较新的一条（含取消关注的墓碑）。
   ///
   /// 返回 `(合并结果, 本地是否发生变化)`；时间相同时按 JSON 稳定比较，保证
   /// 两台设备算出同一个赢家，不会来回互相覆盖。
@@ -90,26 +114,30 @@ class FollowedArtistStore {
     List<FollowedArtist> remote,
   ) async {
     final local = await load();
-    final merged = <String, FollowedArtist>{
+    final merged = <FollowedArtist>[
       for (final artist in local)
-        if (artist.id.isNotEmpty) artist.id: artist,
-    };
+        if (artist.id.isNotEmpty) artist,
+    ];
     var changed = false;
     for (final artist in remote) {
       if (artist.id.isEmpty) continue;
-      final current = merged[artist.id];
-      if (current == null) {
-        merged[artist.id] = artist;
+      // 按「平台等价 + 歌手 id」认人：另一台设备可能把同一个平台写成别的
+      // 名字（插件声明的 platform 不同），只比 id 会留下两条。
+      final index = merged.indexWhere(
+        (item) => item.matches(artist.platform, artist.artistId),
+      );
+      if (index < 0) {
+        merged.add(artist);
         changed = true;
         continue;
       }
-      final winner = _newer(current, artist);
-      if (!identical(winner, current)) {
-        merged[artist.id] = winner;
+      final winner = _newer(merged[index], artist);
+      if (!identical(winner, merged[index])) {
+        merged[index] = winner;
         changed = true;
       }
     }
-    final result = merged.values.toList()..sort((a, b) => a.id.compareTo(b.id));
+    final result = merged.toList()..sort((a, b) => a.id.compareTo(b.id));
     if (changed) await saveAll(result);
     return (result, changed);
   }
