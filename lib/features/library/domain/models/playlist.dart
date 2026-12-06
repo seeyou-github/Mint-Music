@@ -1,4 +1,5 @@
 import '../../../player/domain/models/song.dart';
+import '../../../plugin/domain/source_id_mapping.dart';
 
 class Playlist {
   final String id;
@@ -85,7 +86,9 @@ class Playlist {
       name: json['name'] ?? '',
       description: json['description'] ?? '',
       coverImgUrl: json['coverImgUrl'] ?? '',
-      source: json['source'] ?? 'local',
+      // 音源只留平台 id：老数据里可能是 `平台id@插件id`（收藏时绑定的插件），
+      // 插件 id 换设备就变，读出来统一成平台，下次保存即完成迁移。
+      source: SourceIdMapping.baseIdOf('${json['source'] ?? 'local'}'),
       createTime: DateTime.tryParse(json['createTime'] ?? '') ?? DateTime.now(),
       updateTime: DateTime.tryParse(json['updateTime'] ?? '') ?? DateTime.now(),
       songs:

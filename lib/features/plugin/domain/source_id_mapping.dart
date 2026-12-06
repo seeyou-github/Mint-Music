@@ -12,6 +12,24 @@
 class SourceIdMapping {
   const SourceIdMapping._();
 
+  /// 音源 id 的插件分隔符：`平台id@插件id`。
+  static const String pluginSeparator = '@';
+
+  /// 拆成 `(平台 id, 插件 id)`；裸平台 id 的插件部分为 null。
+  ///
+  /// 应用层音源 id 有两种形态：裸平台 id（`wy`，歌曲 / 收藏只记平台）和
+  /// 插件变体（`wy@插件id`，界面上选中的具体插件）。所有拆分都走这里，
+  /// 避免各处各写一遍 `indexOf('@')` 出现不一致。
+  static (String baseId, String? pluginId) split(String sourceId) {
+    final trimmed = sourceId.trim();
+    final index = trimmed.indexOf(pluginSeparator);
+    if (index <= 0 || index >= trimmed.length - 1) return (trimmed, null);
+    return (trimmed.substring(0, index), trimmed.substring(index + 1));
+  }
+
+  /// 只取平台 id（`wy@插件id` → `wy`）。
+  static String baseIdOf(String sourceId) => split(sourceId).$1;
+
   /// 已知音源 id → 展示名。
   static const Map<String, String> idToName = {
     'wy': '网易云音乐',

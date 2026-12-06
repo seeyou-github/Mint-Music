@@ -1,21 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../plugin/application/plugin_providers.dart';
-import '../../plugin/domain/plugin_types.dart';
-import '../../plugin/domain/source_id_mapping.dart';
-import '../data/followed_artist_binding_store.dart';
 import '../data/followed_artist_store.dart';
 import '../domain/models/followed_artist.dart';
 
 final followedArtistStoreProvider = Provider<FollowedArtistStore>((ref) {
   return FollowedArtistStore();
 });
-
-final followedArtistBindingStoreProvider = Provider<FollowedArtistBindingStore>(
-  (ref) {
-    return const FollowedArtistBindingStore();
-  },
-);
 
 /// 已关注的歌手（按最近关注时间倒序）。
 final followedArtistsProvider =
@@ -73,60 +63,5 @@ class FollowedArtistsNotifier extends AsyncNotifier<List<FollowedArtist>> {
     all[index] = all[index].copyWith(updatedAt: now, active: false);
     await store.saveAll(all);
     state = AsyncData(await store.loadActive());
-  }
-}
-
-/// 本机某个平台已安装（且启用）的插件音源，供列表右侧的下拉框切换。
-///
-/// 同步过来的关注记录只带平台 id，插件由本机解析：装了哪个版本、有没有
-/// 被用户在插件管理页关掉，都以这里为准。
-final installedSourcesForPlatformProvider =
-    Provider.family<List<SourceInfo>, String>((ref, platform) {
-      final baseId = FollowedArtist.platformOf(platform);
-      if (baseId.isEmpty) return const <SourceInfo>[];
-      final sources = ref.watch(pluginSupportedSourcesProvider);
-      final manager = ref.watch(musicSourceManagerProvider);
-      final all = [
-        for (final source in sources)
-          if (SourceIdMapping.samePlatform(
-            SourceInfo.baseIdOf(source.id),
-            baseId,
-          ))
-            source,
-      ];
-      // 落雪（LX）格式插件只解析播放地址，没有作者详情接口：能选别的就不列它，
-      // 但整个平台只装了 LX 插件时仍然列出来（至少能点进错误页看到原因）。
-      final usable = [
-        for (final source in all)
-          if (!manager.isLxFormatSource(source.id)) source,
-      ];
-      return usable.isEmpty ? all : usable;
-    });
-
-/// 平台 id → 用户手动选过的插件音源 id（只存本机）。
-final followedArtistBindingsProvider =
-    AsyncNotifierProvider<FollowedArtistBindingsNotifier, Map<String, String>>(
-      FollowedArtistBindingsNotifier.new,
-    );
-
-class FollowedArtistBindingsNotifier
-    extends AsyncNotifier<Map<String, String>> {
-  @override
-  Future<Map<String, String>> build() {
-    return ref.read(followedArtistBindingStoreProvider).load();
-  }
-
-  /// 把某个平台绑定到本机指定的插件音源。
-  Future<void> bind(String platform, String sourceId) async {
-    final baseId = FollowedArtist.platformOf(platform);
-    if (baseId.isEmpty || sourceId.trim().isEmpty) return;
-    final store = ref.read(followedArtistBindingStoreProvider);
-    final current = <String, String>{
-      ...(state.valueOrNull ?? await store.load()),
-    };
-    if (current[baseId] == sourceId) return;
-    current[baseId] = sourceId;
-    await store.save(current);
-    state = AsyncData(current);
   }
 }

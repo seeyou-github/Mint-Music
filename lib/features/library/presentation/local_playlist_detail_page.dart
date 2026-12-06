@@ -30,6 +30,8 @@ import '../../discover/presentation/widgets/artist_intro_sheet.dart';
 import '../../player/application/mini_player_visibility.dart';
 import '../../settings/application/settings_providers.dart';
 import '../application/playlist_providers.dart';
+import '../application/source_binding_providers.dart';
+import '../data/source_binding_store.dart';
 import '../domain/models/playlist.dart';
 import '../domain/models/recently_played.dart';
 import '../utils/favorite_playlist.dart';
@@ -673,7 +675,7 @@ class _LocalPlaylistDetailPageState
                                 controller.setQueue(
                                   applyFavoriteSource(
                                     _sortedSongs,
-                                    playlist.favoriteSource,
+                                    _localSourceIdFor(playlist),
                                   ),
                                 );
                               }
@@ -1148,17 +1150,21 @@ class _LocalPlaylistDetailPageState
     return Icon(Icons.music_note, size: 20, color: colors.primary);
   }
 
-  /// 头部音源标签：显示收藏时绑定的音源，点击弹出已安装的音源插件列表
-  /// 切换绑定（我的收藏 / 纯本地歌单没有统一音源，不显示标签）。
+  /// 头部音源标签：显示**本机**实际使用的插件（收藏只存平台，插件本机解析），
+  /// 点击可以给这个歌单换一个插件（只改本机，不同步）。
+  /// 「我的收藏」/ 纯本地歌单没有统一音源，不显示标签。
   Widget _buildSourceNameTag(
     WidgetRef ref,
     ThemeColors colors,
     Playlist playlist,
   ) {
-    final binding = playlist.favoriteSource;
-    if (binding == null || binding.isEmpty) return const SizedBox.shrink();
+    final platform = playlist.favoriteSource;
+    if (platform == null || platform.isEmpty) return const SizedBox.shrink();
     final manager = ref.read(musicSourceManagerProvider);
-    final label = manager.sourceDisplayName(binding);
+    final bindings =
+        ref.watch(sourceBindingsProvider).valueOrNull ?? SourceBindings.empty;
+    final resolved = resolvePlaylistSourceIdFor(manager, bindings, playlist);
+    final label = manager.sourceDisplayName(resolved ?? platform);
     if (label.isEmpty) return const SizedBox.shrink();
     return SourceNameTag(
       label: label,
@@ -1168,49 +1174,56 @@ class _LocalPlaylistDetailPageState
     );
   }
 
-  /// 切换当前歌单绑定的音源插件：歌单内所有歌曲改为优先用所选音源播放。
-  Future<void> _rebindSource(ThemeColors colors, Playlist playlist) async {
-    final chosen = await showPluginSourcePicker(
-      context,
-      ref,
-      currentSourceId: playlist.favoriteSource,
+  /// 这个歌单实际该用的插件音源 id（本机绑定优先，其次平台默认插件）。
+  String? _localSourceIdFor(Playlist playlist) {
+    final bindings =
+        ref.read(sourceBindingsProvider).valueOrNull ?? SourceBindings.empty;
+    return resolvePlaylistSourceIdFor(
+      ref.read(musicSourceManagerProvider),
+      bindings,
+      playlist,
     );
-    if (chosen == null || chosen == playlist.favoriteSource) return;
-    if (!mounted) return;
-    try {
-      await ref
-          .read(playlistsProvider.notifier)
-          .updatePlaylist(
-            playlist.copyWith(
-              // 歌曲级：把「优先插件」改成新音源（收藏绑定的生效机制）。
-              songs: applyFavoriteSource(playlist.songs, chosen),
-              // 歌单级：专辑 / 作者标记里的音源、普通歌单的 source 字段。
-              description: upgradeFavoriteMarkerSource(
-                playlist.description,
-                chosen,
-              ),
-              source: playlist.favoriteType != null ? playlist.source : chosen,
-            ),
-          );
-      if (!mounted) return;
-      final name = ref
-          .read(musicSourceManagerProvider)
-          .sourceDisplayName(chosen);
+  }
+
+  /// 给这个歌单换插件。
+  ///
+  /// 绑定只记在本机（`SourceBindingStore`）：同步数据里只有平台 id，
+  /// 换设备后由那台设备自己解析，不会因为插件 id 对不上而打不开。
+  Future<void> _rebindSource(ThemeColors colors, Playlist playlist) async {
+    final platform = playlist.favoriteSource;
+    if (platform == null || platform.isEmpty) return;
+    final sources = ref.read(installedSourcesForPlatformProvider(platform));
+    if (sources.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(context.tr('已切换音源：$name')),
+          content: Text(context.tr('本机没有安装该音源的插件')),
           duration: const Duration(seconds: 2),
         ),
       );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.tr('切换音源失败：$e')),
-          backgroundColor: colors.error,
-        ),
-      );
+      return;
     }
+    final current = _localSourceIdFor(playlist);
+    final chosen = await showPluginSourcePicker(
+      context,
+      ref,
+      currentSourceId: current,
+      sources: sources,
+      title: context.tr('切换音源插件'),
+      hint: context.tr('只对本机生效，不会同步到其它设备'),
+    );
+    if (chosen == null || chosen == current) return;
+    if (!mounted) return;
+    await ref
+        .read(sourceBindingsProvider.notifier)
+        .bindPlaylist(playlist.id, chosen);
+    if (!mounted) return;
+    final name = ref.read(musicSourceManagerProvider).sourceDisplayName(chosen);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.tr('已切换音源：$name')),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   Widget _buildActionButton(
@@ -1439,7 +1452,7 @@ class _LocalPlaylistDetailPageState
                         controller.setQueue(
                           applyFavoriteSource(
                             _sortedSongs,
-                            playlist.favoriteSource,
+                            _localSourceIdFor(playlist),
                           ),
                           startIndex: songIndex,
                         );

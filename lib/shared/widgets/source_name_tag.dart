@@ -5,6 +5,7 @@ import '../../core/l10n/l10n.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../features/plugin/application/plugin_providers.dart';
+import '../../features/plugin/domain/plugin_types.dart';
 import 'source_icon.dart';
 
 /// 音源名称标签（详情页头部 / 歌曲列表通用）。
@@ -85,16 +86,20 @@ class SourceNameTag extends StatelessWidget {
 /// 弹出「用户已安装的音源插件」列表让用户选择，返回选中的音源 id；
 /// 取消返回 null。
 ///
-/// 只列用户安装的插件音源，且只列能解析播放地址的（绑定后无法解析地址的
-/// 音源没有意义）。
+/// 默认只列用户安装的插件音源，且只列能解析播放地址的（绑定后无法解析地址的
+/// 音源没有意义）。[sources] 非空时用它（例如只列某个平台下的插件），
+/// [title] / [hint] 用来改弹窗文案。
 Future<String?> showPluginSourcePicker(
   BuildContext context,
   WidgetRef ref, {
   String? currentSourceId,
+  List<SourceInfo>? sources,
+  String? title,
+  String? hint,
 }) async {
   final manager = ref.read(musicSourceManagerProvider);
-  final sources = manager.playbackPluginSources();
-  if (sources.isEmpty) return null;
+  final options = sources ?? manager.playbackPluginSources();
+  if (options.isEmpty) return null;
 
   final colors = ref.read(themeColorsProvider);
   return showModalBottomSheet<String>(
@@ -117,7 +122,7 @@ Future<String?> showPluginSourcePicker(
               AppSpacing.xs,
             ),
             child: Text(
-              ctx.tr('切换绑定音源'),
+              title ?? ctx.tr('切换绑定音源'),
               style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
@@ -128,7 +133,7 @@ Future<String?> showPluginSourcePicker(
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             child: Text(
-              ctx.tr('选择后当前歌单内的歌曲将优先使用该音源播放'),
+              hint ?? ctx.tr('选择后当前歌单内的歌曲将优先使用该音源播放'),
               style: TextStyle(fontSize: 12, color: colors.textHint),
             ),
           ),
@@ -137,7 +142,7 @@ Future<String?> showPluginSourcePicker(
             child: ListView(
               shrinkWrap: true,
               children: [
-                for (final source in sources)
+                for (final source in options)
                   ListTile(
                     dense: true,
                     leading: SourceIcon(

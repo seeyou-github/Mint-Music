@@ -29,12 +29,8 @@ class FollowedArtist {
       '${platformOf(platform)}::$artistId';
 
   /// 从任意音源 id（`平台id` / `平台id@插件id`）取出平台部分。
-  static String platformOf(String sourceId) {
-    final trimmed = sourceId.trim();
-    final at = trimmed.indexOf('@');
-    if (at <= 0) return trimmed;
-    return trimmed.substring(0, at);
-  }
+  static String platformOf(String sourceId) =>
+      SourceIdMapping.baseIdOf(sourceId);
 
   final String artistId;
   final String name;

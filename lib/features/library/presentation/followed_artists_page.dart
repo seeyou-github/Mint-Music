@@ -16,6 +16,8 @@ import '../../../shared/widgets/source_name_tag.dart';
 import '../../discover/domain/models/search_collection.dart';
 import '../../plugin/domain/plugin_types.dart';
 import '../application/followed_artist_providers.dart';
+import '../application/source_binding_providers.dart';
+import '../data/source_binding_store.dart';
 import '../domain/models/followed_artist.dart';
 
 /// 收藏页里的「关注歌手」详情页。
@@ -36,8 +38,7 @@ class FollowedArtistsPage extends ConsumerWidget {
     final artistsAsync = ref.watch(followedArtistsProvider);
     // 平台 → 用户手动选过的插件音源；读不到时用本机默认插件。
     final bindings =
-        ref.watch(followedArtistBindingsProvider).valueOrNull ??
-        const <String, String>{};
+        ref.watch(sourceBindingsProvider).valueOrNull ?? SourceBindings.empty;
 
     return AppPageBackground(
       child: Scaffold(
@@ -79,7 +80,7 @@ class FollowedArtistsPage extends ConsumerWidget {
                               sources,
                               _resolveSourceId(
                                 sources,
-                                bindings[artist.platform],
+                                bindings.forPlatform(artist.platform),
                               ),
                             );
                           },
@@ -400,8 +401,8 @@ class FollowedArtistsPage extends ConsumerWidget {
     String sourceId,
   ) async {
     await ref
-        .read(followedArtistBindingsProvider.notifier)
-        .bind(artist.platform, sourceId);
+        .read(sourceBindingsProvider.notifier)
+        .bindPlatform(artist.platform, sourceId);
     if (!context.mounted) return;
     final name = sources
         .firstWhere(

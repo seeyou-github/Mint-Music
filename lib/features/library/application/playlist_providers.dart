@@ -8,6 +8,8 @@ import '../../../core/backup/playlist_sync_service.dart';
 import '../../../core/backup/playlist_sync_status.dart';
 import '../../../core/backup/sync_timeout.dart';
 import '../../../core/backup/webdav_service.dart';
+import '../../plugin/application/plugin_providers.dart';
+import '../../plugin/domain/source_id_mapping.dart';
 import '../../settings/application/settings_providers.dart';
 import '../data/playlist_repository.dart';
 import '../domain/models/playlist.dart';
@@ -122,24 +124,31 @@ class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
     return repo.loadPlaylists();
   }
 
-  /// 收藏入库存的歌：清掉会过期的播放地址 / 请求头 / 音质标记。
+  /// 收藏入库存的歌：清掉会过期的播放地址 / 请求头 / 音质标记，以及**插件 id**。
   ///
-  /// **音源绑定保持收藏时的原样**：裸平台 id 保持平台 id，插件源
-  /// （`平台id@插件id`）保持插件绑定——不落成「实际解析播放」的插件。
-  /// 之后从收藏播放时按优先音源 / 会话手动音源 / 回退链解析，与平台歌曲
-  /// 的行为完全一致。
+  /// 插件 id（`preferredSource`）是设备本地的：换设备、重装插件都会变，存进
+  /// 同步数据会让另一台设备解析不到音源。收藏里只留平台 id，播放时由本机
+  /// 已装的插件重新解析（见 `MusicSourceManager.localSourceIdForPlatform`）。
+  ///
+  /// 唯一例外是**数据源插件**的绑定：它决定播放走哪套播放源（`dataSourcePlaybackSourcesFor`），
+  /// 丢了就放不出声音，所以原样保留。
   Song _songForStorage(Song song) {
     // 本地歌曲的 sourceUrl 就是文件路径：清掉后从收藏里再也放不出来。
     if (song.isLocal) return song;
-    if (song.sourceUrl == null &&
-        song.sourceHeaders == null &&
-        song.sourceQuality == null) {
-      return song;
-    }
+    final preferred = song.preferredSource?.trim() ?? '';
+    final keepPreferred =
+        preferred.isNotEmpty &&
+        ref.read(musicSourceManagerProvider).isDataSourceSource(preferred);
+    final needsCleanup =
+        song.sourceUrl != null ||
+        song.sourceHeaders != null ||
+        song.sourceQuality != null;
+    if (!needsCleanup && (preferred.isEmpty || keepPreferred)) return song;
     return song.copyWith(
       clearSourceUrl: true,
       clearSourceHeaders: true,
       clearSourceQuality: true,
+      clearPreferredSource: !keepPreferred,
     );
   }
 
@@ -158,13 +167,18 @@ class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
     String? coverImgUrl,
   }) async {
     final repo = ref.read(playlistRepositoryProvider);
-    // 收藏保持「收藏时的音源」：裸平台 id 保持平台 id，插件源保持插件绑定。
-    // 专辑 / 作者描述标记里的音源同步为传入的音源（相同则原样）。
+    // 收藏只记平台 id：插件 id 换设备就变，不能进同步数据。描述里的
+    // `mintmusic:album:<平台>:<id>` 标记同步归一化一次。
+    final platform = SourceIdMapping.baseIdOf(source ?? '');
+    final prepared = [
+      for (final data in songsData)
+        _songForStorage(Song.fromJson(data)).toPersistJson(),
+    ];
     await repo.createPlaylistWithSongs(
       name,
-      songsData,
-      description: upgradeFavoriteMarkerSource(description, source),
-      source: source,
+      prepared,
+      description: normalizeFavoriteMarkerSource(description),
+      source: platform.isEmpty ? source : platform,
       coverImgUrl: coverImgUrl,
     );
     ref.invalidateSelf();
@@ -173,8 +187,13 @@ class PlaylistsNotifier extends AsyncNotifier<List<Playlist>> {
 
   Future<void> createPlaylistFromModel(Playlist playlist) async {
     final repo = ref.read(playlistRepositoryProvider);
-    // 音源保持歌单自己的 source，不落成实际播放的插件。
-    await repo.savePlaylist(playlist);
+    // 收藏的远端歌单 / 榜单：歌单级音源只留平台，歌曲也去掉插件 id。
+    await repo.savePlaylist(
+      playlist.copyWith(
+        source: SourceIdMapping.baseIdOf(playlist.source),
+        songs: [for (final song in playlist.songs) _songForStorage(song)],
+      ),
+    );
     ref.invalidateSelf();
     _syncToRemote();
   }

@@ -21,6 +21,8 @@ import '../../player/application/playback_controller.dart';
 import '../../player/domain/models/song.dart';
 import '../../plugin/application/plugin_providers.dart';
 import '../application/playlist_providers.dart';
+import '../application/source_binding_providers.dart';
+import '../data/source_binding_store.dart';
 import '../domain/models/playlist.dart';
 import '../domain/models/recently_played.dart';
 import '../utils/favorite_playlist.dart';
@@ -808,6 +810,19 @@ class _ArtistUpdatePageState extends ConsumerState<ArtistUpdatePage> {
     );
   }
 
+  /// 这个歌单实际该用的插件音源 id（本机绑定优先，其次平台默认插件）。
+  String? _localSourceIdForPlaylist() {
+    final playlist = _playlist;
+    if (playlist == null) return null;
+    final bindings =
+        ref.read(sourceBindingsProvider).valueOrNull ?? SourceBindings.empty;
+    return resolvePlaylistSourceIdFor(
+      ref.read(musicSourceManagerProvider),
+      bindings,
+      playlist,
+    );
+  }
+
   void _playSong(_WorkPage page, int index) {
     final artist = _artist;
     if (artist != null) {
@@ -817,7 +832,7 @@ class _ArtistUpdatePageState extends ConsumerState<ArtistUpdatePage> {
         name: artist.title,
       );
     }
-    final songs = applyFavoriteSource(page.songs, _playlist?.favoriteSource);
+    final songs = applyFavoriteSource(page.songs, _localSourceIdForPlaylist());
     ref
         .read(playbackControllerProvider.notifier)
         .setQueue(songs, startIndex: index);

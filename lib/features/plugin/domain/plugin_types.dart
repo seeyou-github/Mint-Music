@@ -616,11 +616,7 @@ class SourceInfo {
   ///
   /// 同名同平台的不同插件（不同作者）会得到 `平台id@插件id` 这样的唯一
   /// id，展示图标时仍然使用平台部分。
-  static String baseIdOf(String id) {
-    final index = id.indexOf('@');
-    if (index <= 0 || index >= id.length - 1) return id;
-    return id.substring(0, index);
-  }
+  static String baseIdOf(String id) => SourceIdMapping.baseIdOf(id);
 
   static String getNameById(String id) {
     return SourceIdMapping.idToName[baseIdOf(id)] ?? '未知音源';

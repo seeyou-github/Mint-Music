@@ -361,15 +361,16 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     }
 
     final collection = _item ?? widget.collection;
+    // 只记平台 id：插件 id 换设备就变，不能进同步数据。
+    final platform = FollowedArtist.platformOf(collection.source);
     try {
       await notifier.createPlaylistWithSongs(
         name,
         songs.map((s) => s.toJson()).toList(),
         description:
-            'mintmusic:${collection.type.id}:'
-            '${collection.source}:${collection.id}',
-        // 记录收藏时所在的音源，之后从收藏里播放优先使用它。
-        source: collection.source,
+            'mintmusic:${collection.type.id}:$platform:${collection.id}',
+        // 记录收藏时所在的音源平台，播放时由本机插件解析。
+        source: platform,
         // 收藏页展示专辑封面 / 作者头像，而不是第一首歌的封面。
         coverImgUrl: collection.coverUrl,
       );

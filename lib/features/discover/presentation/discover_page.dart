@@ -37,8 +37,10 @@ import '../../library/domain/models/recently_played.dart';
 import '../../player/application/playback_context.dart';
 import '../../player/application/playback_controller.dart';
 import '../../player/domain/models/song.dart';
+import '../../plugin/application/music_source_manager.dart';
 import '../../plugin/application/plugin_providers.dart';
 import '../../plugin/domain/plugin_types.dart';
+import '../../plugin/domain/source_id_mapping.dart';
 import '../../settings/application/settings_providers.dart';
 
 class DiscoverPage extends ConsumerStatefulWidget {
@@ -2589,7 +2591,15 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
 
   bool _isHotBoardFavorited(HotBoard board) {
     final playlists = ref.watch(playlistsProvider).valueOrNull;
-    return playlists?.any((item) => item.meta['discoverId'] == board.id) ??
+    // 收藏时只存平台（插件 id 换设备就变），比较时两边都归一化。
+    final target = MusicSourceManager.platformDiscoveryId(board.id);
+    return playlists?.any(
+          (item) =>
+              MusicSourceManager.platformDiscoveryId(
+                '${item.meta['discoverId'] ?? ''}',
+              ) ==
+              target,
+        ) ??
         false;
   }
 
@@ -2598,8 +2608,15 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
     if (_favoritingHotBoards.contains(board.id)) return;
     final playlists =
         ref.read(playlistsProvider).valueOrNull ?? const <local.Playlist>[];
+    final target = MusicSourceManager.platformDiscoveryId(board.id);
     final existing = playlists
-        .where((item) => item.meta['discoverId'] == board.id)
+        .where(
+          (item) =>
+              MusicSourceManager.platformDiscoveryId(
+                '${item.meta['discoverId'] ?? ''}',
+              ) ==
+              target,
+        )
         .firstOrNull;
     if (existing != null) {
       await ref.read(playlistsProvider.notifier).deletePlaylist(existing.id);
@@ -2621,11 +2638,12 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
               id: 'discover_${Uri.encodeComponent(board.id)}',
               name: board.name,
               coverImgUrl: board.coverUrl ?? '',
-              source: board.source,
+              // 只存平台：插件由本机解析。
+              source: SourceIdMapping.baseIdOf(board.source),
               createTime: DateTime.now(),
               updateTime: DateTime.now(),
               songs: songs,
-              meta: {'discoverId': board.id, 'type': 'discover_playlist'},
+              meta: {'discoverId': target, 'type': 'discover_playlist'},
             ),
           );
     } catch (e) {

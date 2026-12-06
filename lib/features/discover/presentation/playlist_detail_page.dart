@@ -19,6 +19,8 @@ import '../../../shared/widgets/song_action_sheet.dart';
 import '../../../shared/widgets/song_list_item.dart';
 import '../../../shared/widgets/song_selection.dart';
 import '../application/discover_providers.dart';
+import '../../plugin/application/music_source_manager.dart';
+import '../../plugin/domain/source_id_mapping.dart';
 import '../../../features/player/application/playback_context.dart';
 import '../../player/application/mini_player_visibility.dart';
 import '../../library/domain/models/recently_played.dart';
@@ -307,8 +309,15 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       if (page.playlist == null) return;
 
       playlistsAsync.whenData((localPlaylists) {
+        final target = MusicSourceManager.platformDiscoveryId(
+          widget.playlistId,
+        );
         final exists = localPlaylists.any(
-          (p) => p.meta['discoverId'] == widget.playlistId,
+          (p) =>
+              MusicSourceManager.platformDiscoveryId(
+                '${p.meta['discoverId'] ?? ''}',
+              ) ==
+              target,
         );
         if (mounted) {
           setState(() {
@@ -1170,7 +1179,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
           ? 1.0
           : duplicates / pageSongs.length;
       // 相邻两页返回完全同一批 id：服务端忽略了 page，页码其实没推进。
-      final pageNotAdvanced = previousPageIds.isNotEmpty &&
+      final pageNotAdvanced =
+          previousPageIds.isNotEmpty &&
           pageIds.isNotEmpty &&
           pageIds.length == previousPageIds.length &&
           pageIds.every((id) => previousPageIds.contains(id));
@@ -1221,11 +1231,15 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       name: playlist.title,
       description: playlist.description,
       coverImgUrl: playlist.coverUrl ?? '',
-      source: playlist.source,
+      // 只存平台：插件由本机解析。
+      source: SourceIdMapping.baseIdOf(playlist.source),
       createTime: DateTime.now(),
       updateTime: DateTime.now(),
       songs: songs,
-      meta: {'discoverId': widget.playlistId, 'type': 'discover_playlist'},
+      meta: {
+        'discoverId': MusicSourceManager.platformDiscoveryId(widget.playlistId),
+        'type': 'discover_playlist',
+      },
     );
 
     try {
@@ -1250,8 +1264,13 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   void _removeFromFavorites() async {
     final playlistsAsync = ref.read(playlistsProvider);
     await playlistsAsync.whenData((localPlaylists) async {
+      final target = MusicSourceManager.platformDiscoveryId(widget.playlistId);
       final existingPlaylist = localPlaylists.firstWhere(
-        (p) => p.meta['discoverId'] == widget.playlistId,
+        (p) =>
+            MusicSourceManager.platformDiscoveryId(
+              '${p.meta['discoverId'] ?? ''}',
+            ) ==
+            target,
         orElse: () => throw Exception('未找到收藏的歌单'),
       );
       await ref

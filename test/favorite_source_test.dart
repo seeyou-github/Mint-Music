@@ -82,24 +82,24 @@ void main() {
     });
   });
 
-  group('upgradeFavoriteMarkerSource', () {
-    test('把描述标记里的平台 id 换成具体插件', () {
+  group('normalizeFavoriteMarkerSource', () {
+    test('把描述标记里的插件 id 归一化成平台 id', () {
       expect(
-        upgradeFavoriteMarkerSource('mintmusic:album:wy:123', 'wy@luoxue'),
-        'mintmusic:album:wy@luoxue:123',
+        normalizeFavoriteMarkerSource('mintmusic:album:wy@luoxue:123'),
+        'mintmusic:album:wy:123',
       );
       expect(
-        upgradeFavoriteMarkerSource('mintmusic:artist:wy:abc', 'wy@luoxue'),
-        'mintmusic:artist:wy@luoxue:abc',
+        normalizeFavoriteMarkerSource('mintmusic:artist:wy@luoxue:abc'),
+        'mintmusic:artist:wy:abc',
       );
     });
 
-    test('已经是同一个音源 / 不是收藏标记时原样返回', () {
+    test('已经是平台 id / 不是收藏标记时原样返回', () {
       expect(
-        upgradeFavoriteMarkerSource('mintmusic:album:wy@x:1', 'wy@x'),
-        'mintmusic:album:wy@x:1',
+        normalizeFavoriteMarkerSource('mintmusic:album:wy:1'),
+        'mintmusic:album:wy:1',
       );
-      expect(upgradeFavoriteMarkerSource('普通描述', 'wy@luoxue'), '普通描述');
+      expect(normalizeFavoriteMarkerSource('普通描述'), '普通描述');
     });
   });
 }

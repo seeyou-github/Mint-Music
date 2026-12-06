@@ -456,6 +456,87 @@ class MusicSourceManager {
     return platformName ?? baseId;
   }
 
+  /// 本机某个平台已安装（且启用）的插件音源。
+  ///
+  /// 顺序与 [getPluginSupportedSources] 一致（数据源在前），界面上的音源
+  /// 下拉框直接用它。[includeLx] 为 false 时优先排除落雪格式插件（只解析
+  /// 播放地址，没有作者 / 专辑详情），但整个平台只装了落雪插件时仍然返回。
+  List<SourceInfo> installedSourcesForPlatform(
+    String platform, {
+    bool includeLx = true,
+  }) {
+    final baseId = SourceIdMapping.baseIdOf(platform);
+    if (baseId.isEmpty) return const <SourceInfo>[];
+    final all = [
+      for (final source in getPluginSupportedSources())
+        if (SourceIdMapping.samePlatform(
+          SourceInfo.baseIdOf(source.id),
+          baseId,
+        ))
+          source,
+    ];
+    if (includeLx || all.isEmpty) return all;
+    final usable = [
+      for (final source in all)
+        if (!isLxFormatSource(source.id)) source,
+    ];
+    return usable.isEmpty ? all : usable;
+  }
+
+  /// 把「平台 id」落到本机实际使用的插件音源 id（`平台id@插件id`）。
+  ///
+  /// 收藏 / 歌单 / 关注歌手只存平台 id：插件 id 由「平台-作者-版本」推导，
+  /// 换设备、重装插件都会变，存下来必然对不上。真正用哪个插件由本机决定：
+  ///
+  /// 1. [preferred] —— 用户在这台设备上手动选过的插件（本机还在才生效）；
+  /// 2. 设置里给该平台指定的「优先音源」；
+  /// 3. 能直接解析播放地址的插件 → 配了播放源的数据源 → 其它；
+  /// 4. 兜底取第一个同平台插件。
+  ///
+  /// 本机一个同平台插件都没有时返回 null（界面提示「未安装」）。
+  String? localSourceIdForPlatform(String platform, {String? preferred}) {
+    final baseId = SourceIdMapping.baseIdOf(platform);
+    if (baseId.isEmpty) return null;
+    final candidates = installedSourcesForPlatform(baseId);
+    if (candidates.isEmpty) return null;
+
+    for (final candidate in [
+      preferred?.trim() ?? '',
+      _preferredSources[baseId]?.trim() ?? '',
+    ]) {
+      if (candidate.isEmpty) continue;
+      final (_, pluginId) = splitSourceId(candidate);
+      for (final source in candidates) {
+        if (source.id == candidate) return source.id;
+      }
+      if (pluginId != null) {
+        for (final source in candidates) {
+          if (splitSourceId(source.id).$2 == pluginId) return source.id;
+        }
+      }
+    }
+
+    // 按优先级分桶（List.sort 不保证稳定，分桶能保住插件列表原顺序）。
+    final buckets = <int, List<SourceInfo>>{};
+    for (final source in candidates) {
+      buckets.putIfAbsent(_localSourceRank(source), () => []).add(source);
+    }
+    for (final rank in const [0, 1, 2, 3]) {
+      final list = buckets[rank];
+      if (list != null && list.isNotEmpty) return list.first.id;
+    }
+    return candidates.first.id;
+  }
+
+  /// 默认解析时的优先级：能直接播放的插件 > 配了播放源的数据源 > 其它。
+  int _localSourceRank(SourceInfo source) {
+    final (_, pluginId) = splitSourceId(source.id);
+    if (pluginId != null && isDataSourcePlugin(pluginId)) {
+      return dataSourcePlaybackSourcesFor(pluginId).isEmpty ? 3 : 1;
+    }
+    return _pluginSourceCanResolveUrls(source.id) ? 0 : 2;
+  }
+
   /// 已启用的插件音源 id 列表（`平台id@插件id`）。
   List<String> get pluginSourceIds =>
       getPluginSupportedSources().map((source) => source.id).toList();
@@ -1237,6 +1318,12 @@ class MusicSourceManager {
       }
       hosts.add(host);
     }
+    // 存下来的音源 id 带着**另一台设备**的插件 id（同步过来的收藏 / 歌单 /
+    // 关注记录），或者本机插件卸载重装换了 id：按插件找必然一个都没有。
+    // 这里退回平台 id，让解析落到本机装的同平台插件上——「插件本机解析」。
+    if (hosts.isEmpty && pluginId != null && baseId != sourceId.trim()) {
+      return _findPluginHostsForSource(baseId);
+    }
     return hosts;
   }
 
@@ -1307,11 +1394,7 @@ class MusicSourceManager {
   /// 同名同平台（不同作者）的插件会得到带插件 id 的变体 id，
   /// 这样它们可以同时出现在音源列表里并被分别选中。
   static (String baseId, String? pluginId) splitSourceId(String sourceId) {
-    final index = sourceId.indexOf('@');
-    if (index <= 0 || index >= sourceId.length - 1) {
-      return (sourceId, null);
-    }
-    return (sourceId.substring(0, index), sourceId.substring(index + 1));
+    return SourceIdMapping.split(sourceId);
   }
 
   String _resolvePluginSourceId(String sourceId) {
@@ -3575,10 +3658,25 @@ class MusicSourceManager {
     return null;
   }
 
+  /// 发现 id 归一化：把音源部分换成平台 id。
+  ///
+  /// `mf:board:bilibili@插件id:foo` → `mf:board:bilibili:foo`。收藏榜单 / 歌单
+  /// 时存进 `meta['discoverId']` 用它：插件 id 换设备就变，存平台才认得出
+  /// 「这个榜单已经收藏过」。非插件 id 原样返回。
+  static String platformDiscoveryId(String id) {
+    final parsed = parsePluginDiscoveryId(id);
+    if (parsed == null) return id;
+    final baseId = SourceIdMapping.baseIdOf(parsed.sourceId);
+    final prefix = id.startsWith(_pluginBoardIdPrefix)
+        ? _pluginBoardIdPrefix
+        : _pluginSheetIdPrefix;
+    return '$prefix$baseId:${Uri.encodeComponent(parsed.rawId)}';
+  }
+
   /// 找到能处理 [sourceId] 且具备所需发现能力的插件宿主。
   ///
-  /// 只有插件自己的变体 id（`平台id@插件id`）才带发现内容：裸平台 id
-  /// 不借用任何插件的浏览内容。
+  /// 插件变体 id（`平台id@插件id`）直接用；裸平台 id（收藏下来的榜单 / 歌单
+  /// 只存平台）落到本机装了发现能力的同平台插件上。
   PluginHost? _findDiscoverHost(
     String sourceId, {
     bool needTopList = false,
@@ -3586,7 +3684,16 @@ class MusicSourceManager {
     bool needSheetDetail = false,
   }) {
     final (baseId, pluginId) = splitSourceId(sourceId);
-    if (pluginId == null) return null;
+    if (pluginId == null) {
+      final local = localSourceIdForPlatform(baseId);
+      if (local == null || local == sourceId) return null;
+      return _findDiscoverHost(
+        local,
+        needTopList: needTopList,
+        needSheets: needSheets,
+        needSheetDetail: needSheetDetail,
+      );
+    }
     for (final host in _findPluginHostsForSource(sourceId)) {
       if (!host.supportsDiscover) continue;
       if (needTopList && !host.supportsTopLists) continue;

@@ -1,9 +1,13 @@
 import '../../player/domain/models/song.dart';
+import '../../plugin/domain/source_id_mapping.dart';
 import '../domain/models/playlist.dart';
 import '../domain/models/recently_played.dart';
 
 /// 收藏专辑 / 作者时写进歌单描述的标记：
-/// `mintmusic:album:<source>:<id>` / `mintmusic:artist:<source>:<id>`。
+/// `mintmusic:album:<平台id>:<id>` / `mintmusic:artist:<平台id>:<id>`。
+///
+/// 只记**平台** id：插件 id 换设备 / 重装就会变，存进同步数据会让另一台设备
+/// 找不到音源。具体用哪个插件由本机解析（见 `SourceBindingStore`）。
 final _collectionMarker = RegExp(r'^mintmusic:(album|artist):([^:]+):([^:]+)');
 
 /// 歌单 meta 里的封面来源标记：`true` 表示封面跟随第一首歌（自动封面），
@@ -56,11 +60,16 @@ extension FavoritePlaylistX on Playlist {
     return name;
   }
 
-  /// 收藏时所在的音源；普通本地歌单返回 null。
+  /// 收藏时所在的音源平台（`bilibili` / `wy` …）；普通本地歌单返回 null。
+  ///
+  /// 老数据里的标记可能还带着插件 id（`bilibili@插件id`），这里统一取平台。
   String? get favoriteSource {
     final match = _collectionMarker.firstMatch(description.trim());
-    if (match != null) return match.group(2);
-    final value = source.trim();
+    if (match != null) {
+      final platform = SourceIdMapping.baseIdOf(match.group(2) ?? '');
+      return platform.isEmpty ? null : platform;
+    }
+    final value = SourceIdMapping.baseIdOf(source);
     if (value.isEmpty || value == 'local') return null;
     return value;
   }
@@ -69,9 +78,6 @@ extension FavoritePlaylistX on Playlist {
   String? get favoriteCollectionId {
     return _collectionMarker.firstMatch(description.trim())?.group(3);
   }
-
-  /// 播放收藏内容时优先使用收藏时记录的音源。
-  List<Song> get playbackSongs => applyFavoriteSource(songs, favoriteSource);
 
   /// 封面是否「跟随第一首歌」（也就是歌单自己没有封面）。
   ///
@@ -129,33 +135,34 @@ Playlist withCoverSourceMeta(Playlist playlist, {Playlist? stored}) {
   );
 }
 
-/// 把收藏专辑 / 作者时写进描述的标记音源换成具体插件。
+/// 把收藏专辑 / 作者时写进描述的标记音源统一成平台 id。
 ///
-/// 描述里的 `mintmusic:album:<source>:<id>` 是「从收藏播放时优先用哪个音源」的
-/// 依据；收藏时如果只拿到平台 id，这里补成具体插件。
+/// 标记只存平台（`mintmusic:album:<平台id>:<id>`）：插件 id 换设备就变，
+/// 存进同步数据会让另一台设备找不到音源。老数据里的插件 id 读取时由
+/// [FavoritePlaylistX.favoriteSource] 归一化，这里在写入时兜底一次。
 /// 不是收藏标记的描述原样返回。
-String upgradeFavoriteMarkerSource(String description, String? source) {
-  final target = source?.trim() ?? '';
-  if (target.isEmpty) return description;
+String normalizeFavoriteMarkerSource(String description) {
   final match = _collectionMarker.firstMatch(description.trim());
   if (match == null) return description;
   final current = match.group(2) ?? '';
-  if (current == target) return description;
+  final platform = SourceIdMapping.baseIdOf(current);
+  if (platform.isEmpty || platform == current) return description;
   return description.replaceRange(
     match.start,
     match.end,
-    'mintmusic:${match.group(1)}:$target:${match.group(3)}',
+    'mintmusic:${match.group(1)}:$platform:${match.group(3)}',
   );
 }
 
-/// 把收藏时记录的插件音源写成「这首歌优先使用的插件」。
+/// 播放收藏内容前，把「这台设备选中的插件」套到歌曲上。
 ///
-/// 收藏的专辑 / 作者 / 歌单 / 榜单记的是具体插件（`平台id@插件id`）。播放时
-/// 先用这个插件解析地址——比设置里的「优先音源」更具体；插件不
-/// 可用时仍按原规则回退，所以这里不改写歌曲的平台音源（[Song.source]）。
+/// [source] 现在通常是**平台 id**（收藏只存平台）：歌曲本来就在这个平台上的
+/// 会原样返回，播放时由 `MusicSourceManager` 按本机插件解析；只有歌单里混进
+/// 别的平台的歌时才会被改写成这个平台。
 ///
-/// 原来是「直接把 song.source 改成插件变体」，但那样会让这首歌失去按平台
-/// 回退解析的机会，所以改成歌曲级优先插件。
+/// 传插件变体（`平台id@插件id`，来自本机 `SourceBindingStore` 的手动切换）时，
+/// 把它记成歌曲级「优先插件」——优先级高于设置里的「优先音源」，插件不可用
+/// 时仍按平台回退，所以这里不改写歌曲的平台音源（[Song.source] 保持平台）。
 List<Song> applyFavoriteSource(List<Song> songs, String? source) {
   final target = source?.trim();
   if (target == null || target.isEmpty || target == 'local') return songs;

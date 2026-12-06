@@ -19,6 +19,8 @@ import '../../../shared/widgets/playlist_manager.dart';
 import '../../../shared/widgets/playlist_sync_button.dart';
 import '../application/followed_artist_providers.dart';
 import '../application/playlist_providers.dart';
+import '../application/source_binding_providers.dart';
+import '../data/source_binding_store.dart';
 import '../presentation/followed_artists_page.dart';
 import '../../player/application/playback_context.dart';
 import '../../player/application/playback_controller.dart';
@@ -26,6 +28,7 @@ import '../domain/models/playlist.dart' as local_playlist;
 import '../domain/models/recently_played.dart';
 import '../utils/cerumusic_playlist_importer.dart';
 import '../utils/favorite_playlist.dart';
+import '../../plugin/application/plugin_providers.dart';
 
 class LibraryPage extends ConsumerWidget {
   const LibraryPage({super.key});
@@ -437,10 +440,19 @@ class LibraryPage extends ConsumerWidget {
                               id: playlist.id,
                               name: playlist.name,
                             );
+                            // 收藏里只存平台 id，播放时落到本机装的插件上。
+                            final bindings =
+                                ref.read(sourceBindingsProvider).valueOrNull ??
+                                SourceBindings.empty;
+                            final sourceId = resolvePlaylistSourceIdFor(
+                              ref.read(musicSourceManagerProvider),
+                              bindings,
+                              playlist,
+                            );
                             ref
                                 .read(playbackControllerProvider.notifier)
                                 .setQueue(
-                                  playlist.playbackSongs,
+                                  applyFavoriteSource(playlist.songs, sourceId),
                                   startIndex: 0,
                                 );
                           }
