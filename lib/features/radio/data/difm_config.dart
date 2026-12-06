@@ -25,9 +25,8 @@ import '../../../core/platform/app_paths.dart';
 /// 任何一层解析失败都只打日志并继续往下退，保证配置写坏不会把功能整个弄挂。
 ///
 /// UA 例外：DI.FM 会按 UA 决定是否下发签名音频地址，并且 UA 会失效，所以
-/// 每次启动都会随机生成一个**短格式** UA（形如
-/// `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36`，不生成完整 Chrome
-/// 串），覆盖配置里的 `userAgent`；播放时拿到空曲目也会自动换一个再试。
+/// 每次启动都会随机生成一个 **1 - 10 位随机字符串**（字母 + 数字）作为 UA，
+/// 覆盖配置里的 `userAgent`；播放时拿到空曲目也会自动换一个再试。
 /// 用户在「UA 设置」里手动改过之后，本次运行就不再随机，直到下次启动。
 /// 运行时的 UA 只存内存；`difm.json` 里的初始 UA 可在「UA 设置」第一个
 /// 输入框里单独修改，会真正写回文件。
@@ -201,54 +200,30 @@ class DifmConfig {
     return true;
   }
 
-  /// 生成随机 UA，统一用「短格式」：
+  /// 生成 1 - 10 位随机字符串作为 UA（字母 + 数字）。
   ///
-  ///     Mozilla/5.0 (<平台>) AppleWebKit/<引擎版本>[ <可选尾串>]
-  ///
-  /// DI.FM 只按「像浏览器」判断是否下发签名音频，短串和完整 Chrome 串效果
-  /// 一样（已实测：平台 / AppleWebKit 版本 / 尾串的任意组合都能拿到全部
-  /// 曲目），所以这里刻意**不生成** `(KHTML, like Gecko) Chrome/x.y.z.w
-  /// Safari/537.36` 那种完整格式，避免出现被记录的固定特征。
+  /// 实测 DI.FM 已不校验 UA 内容：`a` / `Kd9f2` / `Qw3rTy7uIo` 这类纯随机串
+  /// 都能拿到主页会话与 routine 的 5 首签名地址，所以不需要伪装浏览器，
+  /// 直接用随机串，完全不含任何固定特征。
   static String _randomUserAgent({String? avoid}) {
-    const platforms = <String>[
-      'Windows NT 10.0; Win64; x64',
-      'Windows NT 6.1; Win64; x64',
-      'Windows NT 10.0; WOW64',
-      'Macintosh; Intel Mac OS X 10_15_7',
-      'Macintosh; Intel Mac OS X 11_7_10',
-      'X11; Linux x86_64',
-      'X11; Ubuntu; Linux x86_64',
-      'X11; Fedora; Linux x86_64',
-    ];
-    const engines = <String>['537.36', '537.35', '605.1.15'];
-    // 尾串留空居多，偶尔带一个 Safari / Version / Mobile 片段增加差异。
-    const tails = <String>[
-      '',
-      '',
-      '',
-      'Safari/537.36',
-      'Version/16.6 Safari/605.1.15',
-      'Mobile/15E148',
-    ];
     for (var attempt = 0; attempt < 8; attempt++) {
-      final platform = platforms[_random.nextInt(platforms.length)];
-      final engine = engines[_random.nextInt(engines.length)];
-      final tail = tails[_random.nextInt(tails.length)];
-      final ua =
-          'Mozilla/5.0 ($platform) AppleWebKit/$engine'
-          '${tail.isEmpty ? '' : ' $tail'}';
+      final length = 1 + _random.nextInt(10); // 1 - 10 位
+      final buffer = StringBuffer();
+      for (var i = 0; i < length; i++) {
+        buffer.write(_uaAlphabet[_random.nextInt(_uaAlphabet.length)]);
+      }
+      final ua = buffer.toString();
       if (ua == avoid) continue;
-      if (_isBannedUserAgent(ua)) continue;
       return ua;
     }
     return fallback.userAgent;
   }
 
-  /// 兜底拦截完整 Chrome 格式（`(KHTML, like Gecko) Chrome/x Safari/...`）。
-  ///
-  /// 正常生成路径不会拼出这种串，这里只是防止以后改模板时又退回去。
-  static bool _isBannedUserAgent(String ua) =>
-      ua.contains('KHTML, like Gecko') && ua.contains('Chrome/');
+  /// UA 随机串的字符表：大小写字母 + 数字，避免空格 / 控制字符等非法值。
+  static const String _uaAlphabet =
+      'abcdefghijklmnopqrstuvwxyz'
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+      '0123456789';
 
   static final math.Random _random = math.Random();
 
