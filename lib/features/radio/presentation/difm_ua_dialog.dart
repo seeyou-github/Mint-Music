@@ -7,8 +7,8 @@ import '../data/difm_config.dart';
 
 /// DI.FM 的 User-Agent 设置弹窗。
 ///
-/// 只负责输入：返回用户确认的 UA（取消或内容为空返回 null），落盘由调用方
-/// 交给 [DifmConfig.saveUserAgent]。
+/// 只负责输入：返回用户确认的 UA（取消或内容为空返回 null），保存由调用方
+/// 交给 [DifmConfig.saveUserAgent]（只存内存，不写配置文件）。
 Future<String?> showDifmUaDialog(BuildContext context, ThemeColors colors) {
   final controller = TextEditingController(
     text: DifmConfig.cached?.userAgent ?? DifmConfig.fallback.userAgent,
@@ -63,9 +63,7 @@ Future<String?> showDifmUaDialog(BuildContext context, ThemeColors colors) {
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
-                ctx.tr(
-                  '保存到 AppData\\config\\setting\\difm.json，立即生效；本次运行不再自动随机。',
-                ),
+                ctx.tr('只在本次运行生效（保存在内存中，退出应用即清除），difm.json 不会被修改。'),
                 style: TextStyle(fontSize: 11, color: colors.textHint),
               ),
             ],

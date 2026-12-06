@@ -451,7 +451,8 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
 
   /// 「UA 设置」：改 DI.FM 请求头里的 User-Agent。
   ///
-  /// 保存后重建 [difmApiProvider]：新实例会重新读配置、丢弃绑定旧 UA 的会话，
+  /// 只存在运存里（退出应用即清除，`difm.json` 不会被修改）。保存后重建
+  /// [difmApiProvider]：新实例会重新读配置、丢弃绑定旧 UA 的会话，
   /// 下一次起播就用新 UA 请求。
   Future<void> _editDifmUserAgent() async {
     final colors = ref.read(themeColorsProvider);
@@ -460,23 +461,12 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
     if (!mounted) return;
     final ua = await showDifmUaDialog(context, colors);
     if (!mounted || ua == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await DifmConfig.saveUserAgent(ua);
-    } catch (error) {
-      debugPrint('[RadioPanel] 保存 DI.FM UA 失败: $error');
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text(context.tr('UA 保存失败，请检查目录权限'))),
-      );
-      return;
-    }
-    if (!mounted) return;
+    DifmConfig.saveUserAgent(ua);
     ref.invalidate(difmApiProvider);
     ref.read(difmLastFailureProvider.notifier).state = null;
-    messenger.showSnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(context.tr('UA 已保存，本次运行不再自动随机')),
+        content: Text(context.tr('UA 已生效（仅本次运行），退出应用后恢复随机')),
         behavior: SnackBarBehavior.floating,
       ),
     );

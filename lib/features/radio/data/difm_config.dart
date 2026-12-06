@@ -27,7 +27,8 @@ import '../../../core/platform/app_paths.dart';
 /// UA 例外：DI.FM 会按 UA 决定是否下发签名音频地址，并且 UA 会失效，所以
 /// 每次启动都会在「浏览器 UA」范围内随机生成一个（覆盖配置里的 `userAgent`），
 /// 播放时拿到空曲目也会自动换一个再试。用户在「UA 设置」里手动改过之后，
-/// 本次运行就不再随机，直到下次启动。
+/// 本次运行就不再随机，直到下次启动。**UA 全程只在内存里，不回写配置文件**，
+/// `difm.json` 里始终是初始值。
 class DifmConfig {
   const DifmConfig({
     required this.homeUrl,
@@ -260,48 +261,22 @@ class DifmConfig {
     }
   }
 
-  /// 只改 UA 并写回 `config\setting\difm.json`。
+  /// 设置本次运行使用的 UA。
   ///
-  /// 写回时以「已有的外部配置」为底（没有就用打包资产），其它字段原样保留，
-  /// 避免用户自定义的 endpoints 等被冲掉。保存后本次运行固定用这个 UA，
-  /// 不再自动随机；下次启动会重新随机。写盘后清空进程内配置缓存，
-  /// 下一次 [load] 重新读盘；调用方还需重建 `DifmApi`（旧实例缓存着旧 UA
+  /// 只存内存，不写 `config\setting\difm.json`：UA 是易变值，落盘会在下次
+  /// 启动与随机值打架，配置文件里始终保留初始 UA。设置后本次运行不再自动
+  /// 随机，直到下次启动；退出应用后随进程一起丢失。
+  ///
+  /// 清空进程内配置缓存后，调用方还需重建 `DifmApi`（旧实例缓存着旧 UA
   /// 与绑定旧 UA 的会话）。
-  static Future<void> saveUserAgent(String userAgent) async {
+  static void saveUserAgent(String userAgent) {
     final value = userAgent.trim();
     if (value.isEmpty) return;
-    final data = <String, dynamic>{...?await _rawOverrideOrAsset()};
-    data['userAgent'] = value;
-    final file = (await _overrideCandidates()).first;
-    if (!await file.parent.exists()) {
-      await file.parent.create(recursive: true);
-    }
-    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data));
     _sessionUserAgent = value;
     _userAgentPinned = true;
     _cached = null;
     _loading = null;
-    debugPrint('[DifmConfig] 已保存 UA（本次运行不再随机）: ${file.path}');
-  }
-
-  /// 现有外部配置的原始 JSON；没有外部文件就退回打包资产，保证写回不丢字段。
-  static Future<Map<String, dynamic>?> _rawOverrideOrAsset() async {
-    for (final file in await _overrideCandidates()) {
-      try {
-        if (!await file.exists()) continue;
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is Map) return Map<String, dynamic>.from(decoded);
-      } catch (error) {
-        debugPrint('[DifmConfig] 读取外部配置失败: $error');
-      }
-    }
-    try {
-      final decoded = jsonDecode(await rootBundle.loadString(assetPath));
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
-    } catch (error) {
-      debugPrint('[DifmConfig] 读取内置配置失败: $error');
-    }
-    return null;
+    debugPrint('[DifmConfig] 已设置本次运行 UA（仅内存）: $value');
   }
 
   /// 构建产物里打包的默认配置。
