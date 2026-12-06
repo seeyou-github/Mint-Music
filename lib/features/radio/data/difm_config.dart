@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,11 @@ import '../../../core/platform/app_paths.dart';
 /// 为了兼容，`config\difm.json` 也会作为旧位置兜底读取一次。
 ///
 /// 任何一层解析失败都只打日志并继续往下退，保证配置写坏不会把功能整个弄挂。
+///
+/// UA 例外：DI.FM 会按 UA 决定是否下发签名音频地址，并且 UA 会失效，所以
+/// 每次启动都会在「浏览器 UA」范围内随机生成一个（覆盖配置里的 `userAgent`），
+/// 播放时拿到空曲目也会自动换一个再试。用户在「UA 设置」里手动改过之后，
+/// 本次运行就不再随机，直到下次启动。
 class DifmConfig {
   const DifmConfig({
     required this.homeUrl,
@@ -137,6 +143,12 @@ class DifmConfig {
   static DifmConfig? _cached;
   static Future<DifmConfig>? _loading;
 
+  /// 本次启动使用的 UA：默认随机生成；用户手动设置后固定为用户值。
+  static String? _sessionUserAgent;
+
+  /// 用户是否在「UA 设置」里手动改过：为 true 时本次运行不再自动随机。
+  static bool _userAgentPinned = false;
+
   /// 已解析的配置（未加载时为 null，供同步读取的地方兜底）。
   static DifmConfig? get cached => _cached;
 
@@ -150,19 +162,73 @@ class DifmConfig {
   }
 
   static Future<DifmConfig> _load() async {
-    final external = await _readExternal();
-    if (external != null) {
-      _cached = external;
-      return external;
+    final base = await _readExternal() ?? await _readBundled() ?? fallback;
+    // 每次启动换一个随机浏览器 UA：DI.FM 会按 UA 决定是否下发签名音频，
+    // 固定 UA 一旦被识别/失效就会一直播不了，随机反而更稳。
+    String ua;
+    if (_userAgentPinned) {
+      ua = _sessionUserAgent ?? base.userAgent;
+    } else {
+      ua = _sessionUserAgent ??= _randomUserAgent(avoid: base.userAgent);
     }
-    final bundled = await _readBundled();
-    if (bundled != null) {
-      _cached = bundled;
-      return bundled;
-    }
-    _cached = fallback;
-    return fallback;
+    final config = base.copyWith(userAgent: ua);
+    _cached = config;
+    return config;
   }
+
+  /// 播放拿到空曲目时换一个新的随机 UA。
+  ///
+  /// 返回 false 表示用户本次运行手动设过 UA，不覆盖用户的选择。
+  static bool rotateUserAgent() {
+    if (_userAgentPinned) return false;
+    final next = _randomUserAgent(
+      avoid: _sessionUserAgent ?? _cached?.userAgent,
+    );
+    _sessionUserAgent = next;
+    _cached = null;
+    _loading = null;
+    debugPrint('[DifmConfig] 已切换随机 UA: $next');
+    return true;
+  }
+
+  /// 生成一个「像真实浏览器」的 UA。
+  ///
+  /// DI.FM 只给浏览器 UA 下发签名音频地址，具体型号/版本不重要（已实测
+  /// Windows / macOS / Linux 三种形态都能拿到全部曲目），所以只在常见桌面
+  /// 平台与 Chrome 版本里随机，保证每个 UA 都是合法浏览器串。
+  static String _randomUserAgent({String? avoid}) {
+    const platforms = <String>[
+      'Windows NT 10.0; Win64; x64',
+      'Macintosh; Intel Mac OS X 10_15_7',
+      'X11; Linux x86_64',
+    ];
+    for (var attempt = 0; attempt < 8; attempt++) {
+      final platform = platforms[_random.nextInt(platforms.length)];
+      final major = 120 + _random.nextInt(23); // Chrome 120 - 142
+      final build = 5000 + _random.nextInt(2500);
+      final patch = _random.nextInt(220);
+      final ua =
+          'Mozilla/5.0 ($platform) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/$major.0.$build.$patch Safari/537.36';
+      if (ua != avoid) return ua;
+    }
+    return fallback.userAgent;
+  }
+
+  static final math.Random _random = math.Random();
+
+  /// 只改 UA，其它字段保持原样。
+  DifmConfig copyWith({String? userAgent}) => DifmConfig(
+    homeUrl: homeUrl,
+    apiBaseUrl: apiBaseUrl,
+    userAgent: userAgent ?? this.userAgent,
+    sessionKeyField: sessionKeyField,
+    audioTokenField: audioTokenField,
+    sessionCacheMinutes: sessionCacheMinutes,
+    sessionAttempts: sessionAttempts,
+    streamQuality: streamQuality,
+    endpoints: endpoints,
+  );
 
   /// 外部配置的候选位置：新位置（`config\setting`）优先，旧的 `config\` 兜底。
   static Future<List<File>> _overrideCandidates() async {
@@ -197,7 +263,8 @@ class DifmConfig {
   /// 只改 UA 并写回 `config\setting\difm.json`。
   ///
   /// 写回时以「已有的外部配置」为底（没有就用打包资产），其它字段原样保留，
-  /// 避免用户自定义的 endpoints 等被冲掉。写盘后清空进程内配置缓存，
+  /// 避免用户自定义的 endpoints 等被冲掉。保存后本次运行固定用这个 UA，
+  /// 不再自动随机；下次启动会重新随机。写盘后清空进程内配置缓存，
   /// 下一次 [load] 重新读盘；调用方还需重建 `DifmApi`（旧实例缓存着旧 UA
   /// 与绑定旧 UA 的会话）。
   static Future<void> saveUserAgent(String userAgent) async {
@@ -210,9 +277,11 @@ class DifmConfig {
       await file.parent.create(recursive: true);
     }
     await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data));
+    _sessionUserAgent = value;
+    _userAgentPinned = true;
     _cached = null;
     _loading = null;
-    debugPrint('[DifmConfig] 已保存 UA: ${file.path}');
+    debugPrint('[DifmConfig] 已保存 UA（本次运行不再随机）: ${file.path}');
   }
 
   /// 现有外部配置的原始 JSON；没有外部文件就退回打包资产，保证写回不丢字段。

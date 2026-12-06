@@ -455,6 +455,9 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
   /// 下一次起播就用新 UA 请求。
   Future<void> _editDifmUserAgent() async {
     final colors = ref.read(themeColorsProvider);
+    // 先加载配置：弹窗要显示本次启动实际使用的 UA（首次打开时是随机生成的）。
+    await DifmConfig.load();
+    if (!mounted) return;
     final ua = await showDifmUaDialog(context, colors);
     if (!mounted || ua == null) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -473,7 +476,7 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
     ref.read(difmLastFailureProvider.notifier).state = null;
     messenger.showSnackBar(
       SnackBar(
-        content: Text(context.tr('UA 已保存，重新播放即可生效')),
+        content: Text(context.tr('UA 已保存，本次运行不再自动随机')),
         behavior: SnackBarBehavior.floating,
       ),
     );

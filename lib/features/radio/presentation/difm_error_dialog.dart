@@ -126,7 +126,7 @@ Future<void> showDifmErrorDialog(
 
 /// 起播失败的通用提示：DI.FM 需要浏览器 UA 才会下发音频地址。
 String _uaHintText(BuildContext context) => context.tr(
-  '提示：DI.FM 只给浏览器 UA 下发音频地址。若接口返回正常但曲目没有可播放地址，请在电台页 DI.FM 卡片右上角「更多 - UA 设置」里重新设置 UA。',
+  '提示：DI.FM 只给浏览器 UA 下发音频地址。播放遇到空曲目时应用会自动换随机 UA 重试；若仍失败，请在电台页 DI.FM 卡片右上角「更多 - UA 设置」里手动设置 UA（手动设置后本次运行不再自动随机）。',
 );
 
 class _DebugSection extends StatelessWidget {

@@ -207,9 +207,26 @@ class DifmApi {
   }
 
   /// 取一个频道的可播放曲目：自动带会话，会话过期（HTTP 403）时刷新重试一次。
+  ///
+  /// 返回空列表基本只有一个原因：当前 UA 被 DI.FM 判定成非浏览器，不给签名
+  /// 地址。此时自动换一个随机 UA，并丢掉绑定旧 UA 的会话与配置缓存，再试一次；
+  /// 用户手动设过 UA 就不随机（见 [DifmConfig.rotateUserAgent]）。
   Future<List<DifmPlayableTrack>> tracks(
     int channelId, {
     bool tuneIn = true,
+  }) async {
+    final first = await _tracksOnce(channelId, tuneIn: tuneIn);
+    if (first.isNotEmpty) return first;
+    if (!DifmConfig.rotateUserAgent()) return first;
+    _resolvedConfig = null;
+    _cachedSession = null;
+    _cachedAt = null;
+    return _tracksOnce(channelId, tuneIn: tuneIn);
+  }
+
+  Future<List<DifmPlayableTrack>> _tracksOnce(
+    int channelId, {
+    required bool tuneIn,
   }) async {
     try {
       return await routineTracks(channelId, await session(), tuneIn: tuneIn);

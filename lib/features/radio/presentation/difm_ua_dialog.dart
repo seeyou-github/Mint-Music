@@ -30,7 +30,7 @@ Future<String?> showDifmUaDialog(BuildContext context, ThemeColors colors) {
             children: [
               Text(
                 ctx.tr(
-                  'DI.FM 只给浏览器 UA 下发音频地址。播放失败（曲目没有可播放地址）时，把 UA 改成浏览器 UA 即可恢复。',
+                  'UA 每次启动自动随机（浏览器 UA）；播放时接口返回空曲目也会自动换一个再试。这里手动设置的 UA 只在本次运行生效，下次启动会重新随机。',
                 ),
                 style: TextStyle(
                   fontSize: 12,
@@ -63,7 +63,9 @@ Future<String?> showDifmUaDialog(BuildContext context, ThemeColors colors) {
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
-                ctx.tr('保存到 AppData\\config\\setting\\difm.json，立即生效，不需要重启。'),
+                ctx.tr(
+                  '保存到 AppData\\config\\setting\\difm.json，立即生效；本次运行不再自动随机。',
+                ),
                 style: TextStyle(fontSize: 11, color: colors.textHint),
               ),
             ],
