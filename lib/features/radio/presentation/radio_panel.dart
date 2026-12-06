@@ -449,24 +449,56 @@ class _RadioPanelState extends ConsumerState<RadioPanel> {
     }
   }
 
-  /// 「UA 设置」：改 DI.FM 请求头里的 User-Agent。
+  /// 「UA 设置」：两个输入框，初始 UA 真正写回 `difm.json`，当前 UA 只改内存。
   ///
-  /// 只存在运存里（退出应用即清除，`difm.json` 不会被修改）。保存后重建
-  /// [difmApiProvider]：新实例会重新读配置、丢弃绑定旧 UA 的会话，
-  /// 下一次起播就用新 UA 请求。
+  /// 当前 UA 变化后重建 [difmApiProvider]：新实例会重新读配置、丢弃绑定旧 UA
+  /// 的会话，下一次起播就用新 UA 请求。
   Future<void> _editDifmUserAgent() async {
     final colors = ref.read(themeColorsProvider);
-    // 先加载配置：弹窗要显示本次启动实际使用的 UA（首次打开时是随机生成的）。
+    // 先加载配置：弹窗要显示本次启动实际使用的 UA 与文件里的初始 UA。
     await DifmConfig.load();
     if (!mounted) return;
-    final ua = await showDifmUaDialog(context, colors);
-    if (!mounted || ua == null) return;
-    DifmConfig.saveUserAgent(ua);
-    ref.invalidate(difmApiProvider);
-    ref.read(difmLastFailureProvider.notifier).state = null;
-    ScaffoldMessenger.of(context).showSnackBar(
+    final beforeInitial = DifmConfig.initialUserAgent ?? '';
+    final beforeSession = DifmConfig.cached?.userAgent ?? '';
+    final edit = await showDifmUaDialog(context, colors);
+    if (!mounted || edit == null) return;
+    final initialChanged =
+        edit.initialUserAgent.isNotEmpty &&
+        edit.initialUserAgent != beforeInitial;
+    final sessionChanged =
+        edit.sessionUserAgent.isNotEmpty &&
+        edit.sessionUserAgent != beforeSession;
+    if (!initialChanged && !sessionChanged) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final done = <String>[];
+    var initialWriteFailed = false;
+    if (initialChanged) {
+      try {
+        await DifmConfig.saveInitialUserAgent(edit.initialUserAgent);
+      } catch (error) {
+        initialWriteFailed = true;
+        debugPrint('[RadioPanel] 写入初始 UA 失败: $error');
+      }
+      if (!mounted) return;
+      if (initialWriteFailed) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(context.tr('初始 UA 写入失败，请检查目录权限'))),
+        );
+      } else {
+        done.add(context.tr('初始 UA 已写入 difm.json'));
+      }
+    }
+    if (sessionChanged) {
+      DifmConfig.setSessionUserAgent(edit.sessionUserAgent);
+      ref.invalidate(difmApiProvider);
+      ref.read(difmLastFailureProvider.notifier).state = null;
+      done.add(context.tr('当前 UA 已生效（仅本次运行）'));
+    }
+    if (done.isEmpty) return;
+    messenger.showSnackBar(
       SnackBar(
-        content: Text(context.tr('UA 已生效（仅本次运行），退出应用后恢复随机')),
+        content: Text(done.join('；')),
         behavior: SnackBarBehavior.floating,
       ),
     );

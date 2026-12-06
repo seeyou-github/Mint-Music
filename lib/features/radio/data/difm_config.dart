@@ -27,8 +27,8 @@ import '../../../core/platform/app_paths.dart';
 /// UA 例外：DI.FM 会按 UA 决定是否下发签名音频地址，并且 UA 会失效，所以
 /// 每次启动都会在「浏览器 UA」范围内随机生成一个（覆盖配置里的 `userAgent`），
 /// 播放时拿到空曲目也会自动换一个再试。用户在「UA 设置」里手动改过之后，
-/// 本次运行就不再随机，直到下次启动。**UA 全程只在内存里，不回写配置文件**，
-/// `difm.json` 里始终是初始值。
+/// 本次运行就不再随机，直到下次启动。运行时的 UA 只存内存；`difm.json`
+/// 里的初始 UA 可在「UA 设置」第一个输入框里单独修改，会真正写回文件。
 class DifmConfig {
   const DifmConfig({
     required this.homeUrl,
@@ -147,11 +147,17 @@ class DifmConfig {
   /// 本次启动使用的 UA：默认随机生成；用户手动设置后固定为用户值。
   static String? _sessionUserAgent;
 
+  /// 配置文件里读到的初始 UA（随机覆盖前），供「UA 设置」展示与修改。
+  static String? _initialUserAgent;
+
   /// 用户是否在「UA 设置」里手动改过：为 true 时本次运行不再自动随机。
   static bool _userAgentPinned = false;
 
   /// 已解析的配置（未加载时为 null，供同步读取的地方兜底）。
   static DifmConfig? get cached => _cached;
+
+  /// 配置文件（`difm.json`）里的初始 UA；未加载时为 null。
+  static String? get initialUserAgent => _initialUserAgent;
 
   /// 加载配置（进程内只解析一次）。
   static Future<DifmConfig> load() {
@@ -164,6 +170,7 @@ class DifmConfig {
 
   static Future<DifmConfig> _load() async {
     final base = await _readExternal() ?? await _readBundled() ?? fallback;
+    _initialUserAgent = base.userAgent;
     // 每次启动换一个随机浏览器 UA：DI.FM 会按 UA 决定是否下发签名音频，
     // 固定 UA 一旦被识别/失效就会一直播不了，随机反而更稳。
     String ua;
@@ -261,15 +268,14 @@ class DifmConfig {
     }
   }
 
-  /// 设置本次运行使用的 UA。
+  /// 设置本次运行实际使用的 UA（只存内存）。
   ///
-  /// 只存内存，不写 `config\setting\difm.json`：UA 是易变值，落盘会在下次
-  /// 启动与随机值打架，配置文件里始终保留初始 UA。设置后本次运行不再自动
-  /// 随机，直到下次启动；退出应用后随进程一起丢失。
+  /// 不写 `config\setting\difm.json`：运行时的随机 / 手动 UA 退出应用就作废，
+  /// 配置文件里始终保留初始 UA。设置后本次运行不再自动随机，直到下次启动。
   ///
   /// 清空进程内配置缓存后，调用方还需重建 `DifmApi`（旧实例缓存着旧 UA
   /// 与绑定旧 UA 的会话）。
-  static void saveUserAgent(String userAgent) {
+  static void setSessionUserAgent(String userAgent) {
     final value = userAgent.trim();
     if (value.isEmpty) return;
     _sessionUserAgent = value;
@@ -277,6 +283,47 @@ class DifmConfig {
     _cached = null;
     _loading = null;
     debugPrint('[DifmConfig] 已设置本次运行 UA（仅内存）: $value');
+  }
+
+  /// 把初始 UA 真正写回 `config\setting\difm.json`（「UA 设置」第一个输入框）。
+  ///
+  /// 以已有外部配置为底（没有就用打包资产），其它字段原样保留；只改下次
+  /// 启动时的初始值，不影响本次运行正在使用的 UA。写盘后清空配置缓存，
+  /// 下次 [load] 重新读盘。
+  static Future<void> saveInitialUserAgent(String userAgent) async {
+    final value = userAgent.trim();
+    if (value.isEmpty) return;
+    final data = <String, dynamic>{...?await _rawOverrideOrAsset()};
+    data['userAgent'] = value;
+    final file = (await _overrideCandidates()).first;
+    if (!await file.parent.exists()) {
+      await file.parent.create(recursive: true);
+    }
+    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(data));
+    _initialUserAgent = value;
+    _cached = null;
+    _loading = null;
+    debugPrint('[DifmConfig] 已写入初始 UA: ${file.path}');
+  }
+
+  /// 现有外部配置的原始 JSON；没有外部文件就退回打包资产，保证写回不丢字段。
+  static Future<Map<String, dynamic>?> _rawOverrideOrAsset() async {
+    for (final file in await _overrideCandidates()) {
+      try {
+        if (!await file.exists()) continue;
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (error) {
+        debugPrint('[DifmConfig] 读取外部配置失败: $error');
+      }
+    }
+    try {
+      final decoded = jsonDecode(await rootBundle.loadString(assetPath));
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (error) {
+      debugPrint('[DifmConfig] 读取内置配置失败: $error');
+    }
+    return null;
   }
 
   /// 构建产物里打包的默认配置。
