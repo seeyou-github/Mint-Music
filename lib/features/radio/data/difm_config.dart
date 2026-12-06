@@ -25,10 +25,12 @@ import '../../../core/platform/app_paths.dart';
 /// 任何一层解析失败都只打日志并继续往下退，保证配置写坏不会把功能整个弄挂。
 ///
 /// UA 例外：DI.FM 会按 UA 决定是否下发签名音频地址，并且 UA 会失效，所以
-/// 每次启动都会在「浏览器 UA」范围内随机生成一个（覆盖配置里的 `userAgent`），
-/// 播放时拿到空曲目也会自动换一个再试。用户在「UA 设置」里手动改过之后，
-/// 本次运行就不再随机，直到下次启动。运行时的 UA 只存内存；`difm.json`
-/// 里的初始 UA 可在「UA 设置」第一个输入框里单独修改，会真正写回文件。
+/// 每次启动都会随机生成一个**短格式** UA（形如
+/// `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36`，不生成完整 Chrome
+/// 串），覆盖配置里的 `userAgent`；播放时拿到空曲目也会自动换一个再试。
+/// 用户在「UA 设置」里手动改过之后，本次运行就不再随机，直到下次启动。
+/// 运行时的 UA 只存内存；`difm.json` 里的初始 UA 可在「UA 设置」第一个
+/// 输入框里单独修改，会真正写回文件。
 class DifmConfig {
   const DifmConfig({
     required this.homeUrl,
@@ -199,29 +201,54 @@ class DifmConfig {
     return true;
   }
 
-  /// 生成一个「像真实浏览器」的 UA。
+  /// 生成随机 UA，统一用「短格式」：
   ///
-  /// DI.FM 只给浏览器 UA 下发签名音频地址，具体型号/版本不重要（已实测
-  /// Windows / macOS / Linux 三种形态都能拿到全部曲目），所以只在常见桌面
-  /// 平台与 Chrome 版本里随机，保证每个 UA 都是合法浏览器串。
+  ///     Mozilla/5.0 (<平台>) AppleWebKit/<引擎版本>[ <可选尾串>]
+  ///
+  /// DI.FM 只按「像浏览器」判断是否下发签名音频，短串和完整 Chrome 串效果
+  /// 一样（已实测：平台 / AppleWebKit 版本 / 尾串的任意组合都能拿到全部
+  /// 曲目），所以这里刻意**不生成** `(KHTML, like Gecko) Chrome/x.y.z.w
+  /// Safari/537.36` 那种完整格式，避免出现被记录的固定特征。
   static String _randomUserAgent({String? avoid}) {
     const platforms = <String>[
       'Windows NT 10.0; Win64; x64',
+      'Windows NT 6.1; Win64; x64',
+      'Windows NT 10.0; WOW64',
       'Macintosh; Intel Mac OS X 10_15_7',
+      'Macintosh; Intel Mac OS X 11_7_10',
       'X11; Linux x86_64',
+      'X11; Ubuntu; Linux x86_64',
+      'X11; Fedora; Linux x86_64',
+    ];
+    const engines = <String>['537.36', '537.35', '605.1.15'];
+    // 尾串留空居多，偶尔带一个 Safari / Version / Mobile 片段增加差异。
+    const tails = <String>[
+      '',
+      '',
+      '',
+      'Safari/537.36',
+      'Version/16.6 Safari/605.1.15',
+      'Mobile/15E148',
     ];
     for (var attempt = 0; attempt < 8; attempt++) {
       final platform = platforms[_random.nextInt(platforms.length)];
-      final major = 120 + _random.nextInt(23); // Chrome 120 - 142
-      final build = 5000 + _random.nextInt(2500);
-      final patch = _random.nextInt(220);
+      final engine = engines[_random.nextInt(engines.length)];
+      final tail = tails[_random.nextInt(tails.length)];
       final ua =
-          'Mozilla/5.0 ($platform) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/$major.0.$build.$patch Safari/537.36';
-      if (ua != avoid) return ua;
+          'Mozilla/5.0 ($platform) AppleWebKit/$engine'
+          '${tail.isEmpty ? '' : ' $tail'}';
+      if (ua == avoid) continue;
+      if (_isBannedUserAgent(ua)) continue;
+      return ua;
     }
     return fallback.userAgent;
   }
+
+  /// 兜底拦截完整 Chrome 格式（`(KHTML, like Gecko) Chrome/x Safari/...`）。
+  ///
+  /// 正常生成路径不会拼出这种串，这里只是防止以后改模板时又退回去。
+  static bool _isBannedUserAgent(String ua) =>
+      ua.contains('KHTML, like Gecko') && ua.contains('Chrome/');
 
   static final math.Random _random = math.Random();
 
