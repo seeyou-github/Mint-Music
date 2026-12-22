@@ -342,11 +342,33 @@ test('QQ：专辑详情 raw 无 albumMID 时也能用 id 兜底，空专辑返�
   assert.equal(empty.musicList.length, 0);
 });
 
-test('QQ：搜索歌曲 / 歌单搜索输出 totalnum / display_num', async () => {
+test('QQ：搜索歌曲 / 歌单搜索走 SearchCgiService 并输出 meta.sum', async () => {
   const { plugin, requests } = loadPlugin('数据源-QQ.js', (url, request) => {
     const node = musicuNode(request, 'music.search.SearchCgiService');
     if (node) {
       const page = Number(node.param.page_num);
+      if (Number(node.param.search_type) === 3) {
+        return {
+          req_0: {
+            code: 0,
+            data: {
+              meta: { sum: 91, perpage: 30, curpage: page },
+              body: {
+                songlist: {
+                  list: range(1, (page - 1) * 30 + 1, (i) => ({
+                    dissid: 'D' + i,
+                    dissname: '歌单' + i,
+                    imgurl: 'http://cover/{size}',
+                    song_count: 10,
+                    listennum: 12345,
+                    creator: { name: '作者' }
+                  }))
+                }
+              }
+            }
+          }
+        };
+      }
       return {
         req_0: {
           code: 0,
@@ -358,15 +380,6 @@ test('QQ：搜索歌曲 / 歌单搜索输出 totalnum / display_num', async () =
               }
             }
           }
-        }
-      };
-    }
-    if (url.pathname.includes('client_music_search_songlist')) {
-      const page = Number(url.searchParams.get('page_no')) + 1;
-      return {
-        data: {
-          list: [{ dissid: 'D' + page, dissname: '歌单' }],
-          display_num: 91
         }
       };
     }
@@ -391,8 +404,14 @@ test('QQ：搜索歌曲 / 歌单搜索输出 totalnum / display_num', async () =
   const playlists = await resultOf(plugin.searchPlaylists('华语', 4));
   assert.equal(playlists.total, 91);
   assert.equal(playlists.isEnd, true, '90 + 1 >= 91（短页）');
-  assert.equal(requests[2].url.searchParams.get('page_no'), '3');
-  assert.equal(playlists.playlists[0].id, 'D4');
+  const playlistNode = musicuNode(requests[2], 'music.search.SearchCgiService');
+  assert.equal(playlistNode.param.search_type, 3);
+  assert.equal(playlistNode.param.page_num, 4);
+  assert.equal(playlists.playlists[0].id, 'D91');
+  assert.equal(playlists.playlists[0].title, '歌单91');
+  assert.equal(playlists.playlists[0].coverUrl, 'http://cover/400');
+  assert.equal(playlists.playlists[0].author, '作者');
+  assert.equal(playlists.playlists[0].playCount, '1.2万');
 });
 
 test('QQ：分类歌单带分类取 content.total_cnt，不带分类取 data.total', async () => {

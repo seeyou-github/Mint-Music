@@ -9,9 +9,9 @@
  *   · 在数据源里指定一个已安装的播放源，播放时由它解析地址。
  *
  * 接口与内置源 QQ音乐（lib/features/plugin/data/tx_music_source.dart）一致：
- *   · 搜索（歌曲 / 专辑 / 作者）走 u.y.qq.com/cgi-bin/musicu.fcg POST 新版搜索
- *     （DoSearchForQQMusicDesktop + 本地生成的 searchid）；歌单搜索走 c.y.qq.com
- *     老接口；
+ *   · 搜索（歌曲 / 专辑 / 作者 / 歌单）统一走 u.y.qq.com/cgi-bin/musicu.fcg
+ *     POST 新版搜索（DoSearchForQQMusicDesktop + 本地生成的 searchid，
+ *     search_type：0=歌曲 1=作者 2=专辑 3=歌单）；
  *   · 分类、分类歌单、歌单详情、榜单详情走 u.y.qq.com/cgi-bin/musicu.fcg；
  *   · 播放量格式：> 1 亿 → 「x.x亿」，> 1 万 → 「x.x万」，否则原样整数。
  * ---------------------------------------------------------------------------
@@ -539,20 +539,10 @@ function fetchSearch(keyword, page, limit) {
   return qqNewSearch(0, keyword, page, limit);
 }
 
+/** 歌单搜索也走新版搜索（search_type=3）：老接口 c.y.qq.com 的响应偶尔带非法
+ *  UTF-8 字节，宿主严格解码失败后整个响应体被丢弃，表现为「音源返回了空数据」。 */
 function fetchPlaylistSearch(keyword, page, limit) {
-  var url =
-    YQQ +
-    '/soso/fcgi-bin/client_music_search_songlist?' +
-    encodeQuery({
-      page_no: page - 1,
-      num_per_page: limit,
-      format: 'json',
-      query: keyword,
-      remoteplace: 'txt.yqq.playlist',
-      inCharset: 'utf8',
-      outCharset: 'utf-8'
-    });
-  return getJson(url, { Referer: 'http://y.qq.com/portal/search.html' });
+  return qqNewSearch(3, keyword, page, limit);
 }
 
 /* ------------------------------------------------------ 专辑 / 作者搜索 */
@@ -1129,10 +1119,10 @@ function qqCommentIdOf(musicInfo) {
 module.exports = {
   pluginInfo: {
     name: 'QQ_数据源',
-    version: '1.8.2',
+    version: '1.8.3',
     author: 'MintMusic',
     description:
-      '只提供搜索（歌曲 / 专辑 / 作者）、歌单分类、榜单（含分类）、歌单 / 专辑 / 作者详情的 QQ音乐数据源；' +
+      '只提供搜索（歌曲 / 专辑 / 作者 / 歌单）、歌单分类、榜单（含分类）、歌单 / 专辑 / 作者详情的 QQ音乐数据源；' +
       '歌词支持逐字 QRC（需播放源提供数字歌曲 id）；' +
       '播放需要在「插件管理 → 数据源」里指定一个已安装的播放源。',
     // ★ 数据源标记
@@ -1229,21 +1219,30 @@ module.exports = {
     return fetchPlaylistSearch(keyword, currentPage, size).then(function (
       body
     ) {
-      var data = body.data || {};
-      var list = data.list || [];
-      // 该接口的总数叫 display_num（不是 total）
-      var total = totalOf(data.display_num);
+      // 新版响应：req_0.data.body.songlist.list + req_0.data.meta.sum；
+      // 旧结构（data.list + data.display_num）保留兜底。
+      var node = (body.req_0 && body.req_0.data) || body.data || {};
+      var payload = node.body || node;
+      var songlist = payload.songlist || payload.playlist || {};
+      var list = songlist.list || [];
+      var meta = node.meta || {};
+      var total = totalOf(meta.sum);
+      if (total === null) total = totalOf(songlist.totalnum);
+      if (total === null) total = totalOf(node.display_num);
       var playlists = [];
       for (var i = 0; i < list.length; i++) {
         var item = list[i] || {};
-        var id = item.dissid || '';
+        var id = item.dissid || item.disstid || item.id || '';
         if (!id) continue;
         var creator = item.creator || {};
         playlists.push({
           id: String(id),
-          title: decodeEntities(item.dissname),
-          description: stripBr(item.introduction),
-          coverUrl: String(item.imgurl || '').replace(/\{size\}/g, '400'),
+          title: decodeEntities(item.dissname || item.title),
+          description: stripBr(item.introduction || item.desc),
+          coverUrl: String(item.imgurl || item.coverUrl || '').replace(
+            /\{size\}/g,
+            '400'
+          ),
           songCount: Number(item.song_count || item.songcnt || 0),
           playCount: formatPlayCount(item.listennum),
           author: creator.name ? String(creator.name) : ''
@@ -1252,7 +1251,7 @@ module.exports = {
       return JSON.stringify({
         total: total,
         limit: size,
-        isEnd: isPageEnd(total, size * (currentPage - 1), list.length, size, data),
+        isEnd: isPageEnd(total, size * (currentPage - 1), list.length, size, payload),
         playlists: playlists
       });
     });
