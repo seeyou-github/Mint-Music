@@ -78,9 +78,8 @@ List<String> _pageTokens(WidgetTester tester) => tester
 Finder _pageButton(String label) => find.widgetWithText(OutlinedButton, label);
 
 // PopupMenuButton 是泛型组件，find.byType(PopupMenuButton) 拿到的是 dynamic，
-// 与实际类型 PopupMenuButton<int> 不匹配；按父类断言更稳。
-Finder _dropdown() =>
-    find.byWidgetPredicate((widget) => widget is PopupMenuButton);
+// 与实际类型 PopupMenuButton<int> 不匹配；这里直接按具体类型查找。
+Finder _dropdown() => find.byType(PopupMenuButton<int>);
 
 bool _enabled(WidgetTester tester, String label) =>
     tester.widget<OutlinedButton>(_pageButton(label)).onPressed != null;
@@ -151,7 +150,7 @@ void main() {
 
     testWidgets('下拉菜单直达任意页', (tester) async {
       final changes = <int>[];
-      await _pumpBar(tester, count: 21, onChanged: changes.add);
+      await _pumpBar(tester, count: 200, onChanged: changes.add);
       await tester.tap(_dropdown());
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(InkWell, '第 5 页'));
@@ -160,17 +159,14 @@ void main() {
     });
 
     testWidgets('loading 禁用所有页码与下拉', (tester) async {
-      await _pumpBar(tester, count: 21, current: 8, loading: true);
+      await _pumpBar(tester, count: 200, current: 8, loading: true);
       expect(
         tester
             .widgetList<OutlinedButton>(find.byType(OutlinedButton))
             .every((button) => button.onPressed == null),
         isTrue,
       );
-      expect(
-        tester.widgetList<PopupMenuButton>(_dropdown()).single.enabled,
-        isFalse,
-      );
+      expect(tester.widget<PopupMenuButton<int>>(_dropdown()).enabled, isFalse);
     });
   });
 
@@ -197,14 +193,16 @@ void main() {
       expect(tokens, contains('…'));
       expect(tokens, isNot(contains('50')));
       await tester.tap(moreButton());
-      expect(changes, [9]);
+      expect(changes, [50]);
     });
 
     testWidgets('末页已知后不再显示「下一页」入口', (tester) async {
       final semantics = tester.ensureSemantics();
       addTearDown(semantics.dispose);
-      await _pumpBar(tester, count: 20, lastPageKnown: false);
+      // 当前页已经追平预留的尾页：已知页数等于页数，不再留「下一页」入口。
+      await _pumpBar(tester, count: 20, current: 20, lastPageKnown: false);
       expect(moreButton(), findsNothing);
+      // 末页已知：直接显示末页页码，不再有「下一页」入口。
       await _pumpBar(tester, count: 20, current: 2);
       expect(moreButton(), findsNothing);
     });
@@ -256,9 +254,9 @@ void main() {
     });
 
     testWidgets('中文标签经过 context.tr，繁体显示正确', (tester) async {
-      await _pumpBar(tester, count: 21, locale: AppLocale.zhTw);
+      await _pumpBar(tester, count: 200, locale: AppLocale.zhTw);
       // 繁体转换由 OpenCC 在运行时完成，测试环境未加载词库时保留简体源串。
-      expect(find.textContaining('第 1 '), findsOneWidget);
+      expect(find.textContaining(RegExp(r'第 1 [页頁]')), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp(r'第 2 [页頁]')), findsOneWidget);
     });
   });

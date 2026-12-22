@@ -136,7 +136,7 @@ class AppPaths {
   /// - Windows / Android：`AppData\config\setting`
   /// - 其它平台：应用支持目录（保持原样）
   static Future<Directory> settingsDirectory() async {
-    if (usesAppDataLayout) {
+    if (usesAppDataLayout || debugRootOverride != null) {
       return _subDirectory(p.join(configFolderName, settingFolderName));
     }
     return _ensureDirectory(await getApplicationSupportDirectory());
@@ -164,7 +164,7 @@ class AppPaths {
   /// - Windows / Android：`AppData\config\plugin`
   /// - 其它平台：文档目录下的 `plugin`
   static Future<Directory> pluginDirectory() async {
-    if (usesAppDataLayout) {
+    if (usesAppDataLayout || debugRootOverride != null) {
       return _subDirectory(p.join(configFolderName, pluginFolderName));
     }
     final docs = await getApplicationDocumentsDirectory();
@@ -177,7 +177,7 @@ class AppPaths {
   /// - Android：公共音乐目录（见 `download_paths.dart`，这里只作兜底）
   /// - 其它平台：文档目录下的 `MintMusic`
   static Future<Directory> musicDirectory() async {
-    if (Platform.isWindows) {
+    if (Platform.isWindows || debugRootOverride != null) {
       return _subDirectory(musicFolderName);
     }
     final docs = await getApplicationDocumentsDirectory();
@@ -189,7 +189,9 @@ class AppPaths {
   /// - Windows / Android：`AppData\temp`
   /// - 其它平台：系统临时目录
   static Future<Directory> tempDirectory() async {
-    if (usesAppDataLayout) return _subDirectory(tempFolderName);
+    if (usesAppDataLayout || debugRootOverride != null) {
+      return _subDirectory(tempFolderName);
+    }
     return _ensureDirectory(await getTemporaryDirectory());
   }
 
@@ -197,7 +199,9 @@ class AppPaths {
   ///
   /// 用户在「设置 - 缓存目录」里自定义之后，由设置值优先。
   static Future<Directory> cacheRootDirectory() async {
-    if (usesAppDataLayout) return _subDirectory(tempFolderName);
+    if (usesAppDataLayout || debugRootOverride != null) {
+      return _subDirectory(tempFolderName);
+    }
     return _ensureDirectory(await getApplicationCacheDirectory());
   }
 

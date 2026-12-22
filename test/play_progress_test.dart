@@ -234,6 +234,7 @@ void main() {
   test('升级清理：本地歌曲的播放进度从数据库删除，在线歌曲保留', () async {
     final dir = Directory.systemTemp.createTempSync('mintmusic_purge_local');
     AppPaths.debugRootOverride = dir.path;
+    mockPlatformDirectoriesForTest(dir);
     await AppDatabase.debugResetForTests();
     AppPreferences.debugResetForTests();
     try {
