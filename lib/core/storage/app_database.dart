@@ -115,6 +115,22 @@ class AppDatabase {
   static AppDatabase? _instance;
   static Future<AppDatabase>? _pending;
 
+  /// 仅供测试：把单例指向的库关掉并清空缓存，让每个用例都能用独立临时目录。
+  /// 正式运行时不要调用（正在使用的 Store 会拿到已关闭的句柄）。
+  static Future<void> debugResetForTests() async {
+    final instance = _instance;
+    _instance = null;
+    _pending = null;
+    _openError = null;
+    _persistent = true;
+    if (instance == null) return;
+    for (final db in [instance._important, instance._cache]) {
+      try {
+        await db.close();
+      } catch (_) {}
+    }
+  }
+
   /// 打开彻底失败（比如桌面端缺 sqlite3.dll）时记下来，
   /// 避免每次访问数据库都重试一遍（那会非常慢）。
   static Object? _openError;

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mintmusic/core/storage/app_database.dart';
+import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/local/data/local_music_repository.dart';
 import 'package:mintmusic/features/local/domain/services/local_song_rename_service.dart';
 import 'package:mintmusic/features/player/domain/models/song.dart';
@@ -55,7 +56,11 @@ void main() {
     );
   }
 
-  setUp(cleanUp);
+  setUp(() async {
+    await AppDatabase.debugResetForTests();
+    AppPreferences.debugResetForTests();
+    await cleanUp();
+  });
   tearDown(cleanUp);
 
   test('最近播放 / 下载记录 / 已听进度 / 歌单条目一起迁到新 id', () async {

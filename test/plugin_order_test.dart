@@ -31,7 +31,9 @@ class _Host implements PluginHost {
   bool get isDataSource => record.isDataSource;
 
   @override
-  bool get isLxAdapter => record.type == 'lx';
+  // 这些假宿主只声明 sourceActions，不走真正的落雪运行时识别；
+  // 按落雪过滤会把它们从搜索菜单里误删。
+  bool get isLxAdapter => false;
 
   @override
   PluginMetadata get pluginInfo => PluginMetadata(

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mintmusic/core/platform/app_paths.dart';
+import 'package:mintmusic/core/storage/app_database.dart';
+import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/download/application/download_providers.dart';
 import 'package:mintmusic/features/download/data/download_record.dart';
 import 'package:mintmusic/features/download/data/download_repository.dart';
@@ -23,6 +25,8 @@ void main() {
     downloadDir = Directory('${root.path}/download_music');
     await downloadDir.create(recursive: true);
     AppPaths.debugRootOverride = root.path;
+    await AppDatabase.debugResetForTests();
+    AppPreferences.debugResetForTests();
     await DownloadRecordStore.clear();
   });
 

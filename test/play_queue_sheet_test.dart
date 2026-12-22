@@ -192,14 +192,12 @@ void main() {
     expect(controller.position.maxScrollExtent, 0);
   });
 
-  testWidgets('手动定位、外部切歌和重新打开均定位到当前歌曲中部', (tester) async {
+  testWidgets('外部切歌和重新打开均定位到当前歌曲中部', (tester) async {
     final controller = await _openQueue(tester, index: 30);
     final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+    // 弹层不再显示手动定位按钮：滚开后由外部切歌触发自动定位。
     scroll.jumpTo(0);
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.my_location));
-    await tester.pumpAndSettle();
-    _expectCurrentSongPosition(tester, 30);
 
     controller.selectSong(45);
     await tester.pumpAndSettle();

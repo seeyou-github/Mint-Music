@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mintmusic/core/platform/app_paths.dart';
+import 'package:mintmusic/core/storage/app_database.dart';
+import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/download/data/download_record.dart';
 import 'package:mintmusic/features/download/domain/models/download_task.dart';
 import 'package:mintmusic/features/player/domain/models/song.dart';
@@ -45,6 +47,9 @@ void main() {
     downloadDir = Directory('${root.path}/download_music');
     await downloadDir.create(recursive: true);
     AppPaths.debugRootOverride = root.path;
+    // 数据库 / 配置是进程内单例：先解绑上一个用例的临时目录，再重新打开。
+    await AppDatabase.debugResetForTests();
+    AppPreferences.debugResetForTests();
     // 数据库是进程内单例，多个用例共用同一个文件：每个用例先清空。
     await DownloadRecordStore.clear();
   });

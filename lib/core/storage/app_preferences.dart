@@ -44,6 +44,12 @@ class AppPreferences {
   /// 正在进行的初始化（避免启动时多处同时调用导致重复加载）。
   static Future<AppPreferences>? _pending;
 
+  /// 仅供测试：清空单例，让每个用例都能用独立临时目录重新加载配置。
+  static void debugResetForTests() {
+    _instance = null;
+    _pending = null;
+  }
+
   /// 获取单例（首次调用会读取磁盘）。
   static Future<AppPreferences> getInstance() async {
     final cached = _instance;

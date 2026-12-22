@@ -230,6 +230,8 @@ void main() {
   test('升级清理：本地歌曲的播放进度从数据库删除，在线歌曲保留', () async {
     final dir = Directory.systemTemp.createTempSync('mintmusic_purge_local');
     AppPaths.debugRootOverride = dir.path;
+    await AppDatabase.debugResetForTests();
+    AppPreferences.debugResetForTests();
     try {
       // 本地音乐索引（local_songs）在临时库，进度表在重要库。
       final cacheDb = await AppDatabase.cacheDatabase();

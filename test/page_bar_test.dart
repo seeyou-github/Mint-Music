@@ -60,11 +60,16 @@ Future<void> _pumpBar(
   await tester.pumpAndSettle();
 }
 
+// 页码行平时是普通 Row，只有窄屏才退化成 SingleChildScrollView。
+// 直接找 PageBar 里的纯数字 Text，两种形态都能覆盖。
 List<String> _pageTokens(WidgetTester tester) => tester
     .widgetList<Text>(
       find.descendant(
-        of: find.byType(SingleChildScrollView).first,
-        matching: find.byType(Text),
+        of: find.byType(PageBar),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Text && RegExp(r'^\d+$').hasMatch(widget.data ?? ''),
+        ),
       ),
     )
     .map((text) => text.data!)

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mintmusic/core/platform/app_paths.dart';
+import 'package:mintmusic/core/storage/app_database.dart';
+import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/discover/application/search_providers.dart';
 
 /// 搜索历史的落盘 / 恢复回归测试。
@@ -14,6 +16,8 @@ void main() {
   test('搜索历史写入临时库并在「重启」后按时间倒序恢复', () async {
     final dir = Directory.systemTemp.createTempSync('mintmusic_search_test');
     AppPaths.debugRootOverride = dir.path;
+    await AppDatabase.debugResetForTests();
+    AppPreferences.debugResetForTests();
     try {
       final first = SearchHistoryNotifier();
       // 先等初始加载结束，避免它把随后写入的记录当成「旧数据」再合并一次。

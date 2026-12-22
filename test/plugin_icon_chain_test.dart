@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mintmusic/core/platform/app_paths.dart';
+import 'package:mintmusic/core/storage/app_database.dart';
 import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/settings/application/plugin_providers.dart';
 
@@ -86,11 +88,25 @@ void main() {
   ]);
 
   test('真实数据链路：pluginsProvider → pluginIconPathProvider 返回图标路径', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
     final tmp = Directory.systemTemp.createTempSync('mintmusic_icon_chain');
     AppPaths.debugRootOverride = tmp.path;
+    await AppDatabase.debugResetForTests();
+    AppPreferences.debugResetForTests();
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory' ||
+          call.method == 'getTemporaryDirectory') {
+        return tmp.path;
+      }
+      return null;
+    });
     final container = ProviderContainer();
     addTearDown(() {
       container.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
       AppPaths.debugRootOverride = null;
       try {
         tmp.deleteSync(recursive: true);
