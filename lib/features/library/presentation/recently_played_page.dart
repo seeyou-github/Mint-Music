@@ -18,7 +18,8 @@ import '../application/recently_played_providers.dart';
 /// 最近播放：只列歌曲，按最近播放时间倒序（只保留最近一个月）。
 ///
 /// 分类栏（歌单 / 排行 / 统计）已移除：最近播放只用来把听过的歌再播一遍，
-/// 来源、次数、时长这些数据都不再记录，列表样式与歌单详情页的歌曲列表一致。
+/// 列表样式与歌单详情页的歌曲列表一致；每条记录额外保存最后一次播放的
+/// 来源与音乐平台，供「更多」弹框显示来源并跳回对应页面。
 class RecentlyPlayedPage extends ConsumerStatefulWidget {
   const RecentlyPlayedPage({super.key});
 
@@ -128,14 +129,16 @@ class _RecentlyPlayedPageState extends ConsumerState<RecentlyPlayedPage> {
         final songs = items.map((item) => item.song).toList(growable: false);
         // 只渲染当前页（每页 50 首）；播放队列仍用完整列表。
         _pager.clampTo(songs.length, hasMore: false);
-        final visible = _pager.slice(songs);
+        final visibleItems = _pager.slice(items);
+        final visible = visibleItems.map((item) => item.song).toList();
         return CustomScrollView(
           controller: _scrollController,
           slivers: [
             SliverList(
               delegate: SliverChildBuilderDelegate(
                 (context, index) {
-                  final song = visible[index];
+                  final item = visibleItems[index];
+                  final song = item.song;
                   // 序号按全局位置编号（第 2 页仍是 51~100）。
                   final displayIndex = _pager.absoluteStart + index;
                   // 播放队列用缓冲区内的下标，跳页后才不会越界。
@@ -153,7 +156,8 @@ class _RecentlyPlayedPageState extends ConsumerState<RecentlyPlayedPage> {
                         currentSongId != null && currentSongId == song.id,
                     showPlayedTag: true,
                     onPlayTap: () async {
-                      // 最近播放不记来源：播放上下文按「无来源」处理。
+                      // 从最近播放重新播放不产生新来源：上下文按「无来源」处理，
+                      // 记录里原有的来源快照会被保留。
                       PlaybackContext.instance.clear();
                       await ref
                           .read(playbackControllerProvider.notifier)
@@ -163,6 +167,7 @@ class _RecentlyPlayedPageState extends ConsumerState<RecentlyPlayedPage> {
                       context,
                       song: song,
                       playlistSongs: songs,
+                      origin: item.origin,
                     ),
                   );
                 },

@@ -10,13 +10,10 @@ import '../../player/domain/models/song.dart';
 
 /// 最近播放的本地存储。
 ///
-/// 只记录「最近听过哪些歌、最后一次是什么时候」：数据量大、变动频繁，
-/// 丢了也能重新积累，所以放在「临时库」（Windows：
-/// `AppData\temp\db\mintmusic_cache.db`）。
-///
-/// **不记录**播放来源（歌单 / 专辑 / 榜单 …）：最近播放只用来重新播一遍，
-/// 来源信息没有实际用途，存了还得跟着歌单改名 / 删除一起维护。听歌统计与
-/// 排行也已移除，这里不再转发任何统计数据。
+/// 只记录「最近听过哪些歌、最后一次是什么时候」，以及最后一次播放的来源
+/// 快照（歌单 / 专辑 / 作者 / 搜索 + 音乐平台），用于「更多」弹框显示来源
+/// 并跳回原页面。数据量大、变动频繁，丢了也能重新积累，所以放在「临时库」
+/// （Windows：`AppData\temp\db\mintmusic_cache.db`）。
 ///
 /// **保留窗口**：只留最近一个月（见 [keepMonths]），一天最多清理一次。
 ///
@@ -138,10 +135,26 @@ class RecentlyPlayedRepository {
   // ---------------------------------------------------------------- 写入
 
   /// 记录一次播放（同一首歌合并为一条，刷新时间并挪到最前面）。
-  Future<void> recordPlay(Song song) async {
+  ///
+  /// [origin] 是本次播放的来源快照（歌单 / 专辑 / 作者 / 搜索 + 音乐平台）。
+  /// 传 null（例如从最近播放重新播放）时保留这条记录原有的来源，不把之前
+  /// 记下的来源抹掉。
+  Future<void> recordPlay(Song song, {PlaybackOrigin? origin}) async {
     final history = await loadHistory();
     final now = DateTime.now();
-    final item = RecentlyPlayedItem(song: song, playedAt: now);
+    PlaybackOrigin? keptOrigin = origin;
+    if (keptOrigin == null) {
+      for (final existing in history) {
+        if (existing.song.id != song.id) continue;
+        keptOrigin = existing.origin;
+        break;
+      }
+    }
+    final item = RecentlyPlayedItem(
+      song: song,
+      playedAt: now,
+      origin: keptOrigin,
+    );
     history.removeWhere((existing) => existing.song.id == song.id);
     history.insert(0, item);
     if (history.length > maxItems) {
@@ -162,7 +175,7 @@ class RecentlyPlayedRepository {
     }
   }
 
-  /// 清空全部最近播放数据（歌单 / 专辑来源本来就不存，无需一起清）。
+  /// 清空全部最近播放数据（来源快照随记录一起存在 data 字段里，一并清掉）。
   Future<void> clearAll() async {
     _cache = <RecentlyPlayedItem>[];
     _pendingSongs.clear();

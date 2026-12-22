@@ -37,6 +37,7 @@ Future<void> openPlaybackSource(
   Map<String, dynamic>? sourceMeta,
   required Song song,
   bool toggle = true,
+  String? platform,
 }) async {
   if (id == null || id.isEmpty) return;
   final encodedId = Uri.encodeComponent(id);
@@ -67,12 +68,15 @@ Future<void> openPlaybackSource(
       // 专辑 / 作者详情要由「真能查详情」的插件解析：队列歌曲的 source 在
       // 播放时被换成了实际播放源（多半是只有 musicUrl 的落雪脚本），直接拿
       // 它去查会提示「该音源没有提供专辑详情接口」。
-      // 优先用「歌曲原本归属」的音源（数据源 / 原始插件），播放源只负责放歌；
-      // 原始归属的插件都不会查详情时，才在同平台里挑一个能查的。
+      // 优先用记录下来的音乐平台 / 歌曲原本归属的音源（数据源 / 原始插件），
+      // 播放源只负责放歌；原插件不在了或不会查详情时，同平台里挑一个能查的。
+      final detailSource = (platform ?? '').trim();
       final collectionSource = container
           .read(musicSourceManagerProvider)
           .collectionDetailSourceFor(
-            song.metadataSourceId ?? '',
+            detailSource.isNotEmpty
+                ? detailSource
+                : (song.metadataSourceId ?? ''),
             forArtist: type == PlaybackSourceType.artist,
           );
       extra = _collectionOf(
@@ -403,7 +407,11 @@ SearchCollection _collectionOf(
   required Map<String, dynamic>? meta,
   String? source,
 }) {
-  if (meta != null) return SearchCollection.fromJson(meta, type: type);
+  if (meta != null) {
+    // 来源里记着旧插件 id 时，以本次解析出的可用音源为准（插件卸载 / 更换
+    // 后由同平台的其它插件接手）。
+    return SearchCollection.fromJson(meta, type: type, source: source);
+  }
 
   final isArtist = type == CollectionType.artist;
   final title = name ?? (isArtist ? song.artist : song.album);

@@ -1475,7 +1475,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     final controller = ref.read(
                       playbackControllerProvider.notifier,
                     );
-                    PlaybackContext.instance.set(PlaybackSourceType.search);
+                    final query = ref.read(searchQueryProvider).trim();
+                    PlaybackContext.instance.set(
+                      PlaybackSourceType.search,
+                      id: query,
+                      name: query,
+                    );
                     await controller.setQueue(songs, startIndex: bufferIndex);
                   },
                 );

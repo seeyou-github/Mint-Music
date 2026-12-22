@@ -19,10 +19,13 @@ import '../../plugin/data/source_health_store.dart';
 import '../../plugin/domain/plugin_types.dart';
 import '../../plugin/domain/quality_ladder.dart';
 import '../../plugin/domain/source_health.dart';
+import '../../plugin/domain/source_id_mapping.dart';
 import '../../blacklist/application/blacklist_providers.dart';
 import '../../settings/application/settings_providers.dart';
 import 'play_progress_providers.dart';
+import 'playback_context.dart';
 import '../../library/application/recently_played_providers.dart';
+import '../../library/domain/models/recently_played.dart';
 import '../../local/application/local_providers.dart';
 import '../../download/data/download_record.dart';
 
@@ -84,11 +87,30 @@ final playbackControllerProvider =
         unawaited(controller.skipBlockedCurrent());
       });
 
-      // 「最近播放」：开始播放时记一条（只记歌曲与时间）。
+      // 「最近播放」：开始播放时记一条（歌曲 + 时间 + 来源快照）。
       final recentRepo = ref.read(recentlyPlayedRepositoryProvider);
       controller.onPlayStarted = (song) {
-        // 最近播放只记「哪首歌、什么时候」：来源（歌单 / 专辑 …）不再保存。
-        unawaited(recentRepo.recordPlay(song));
+        // 记下来源（歌单 / 专辑 / 作者 / 搜索）以及播放时的音乐平台：
+        // 最近播放的「更多」弹框据此显示来源并跳回原页面；平台用于在
+        // 原插件被卸载 / 更换后回退到同平台的其它插件。
+        final ctx = PlaybackContext.instance;
+        PlaybackOrigin? origin;
+        if (ctx.type != PlaybackSourceType.unknown) {
+          final recordedSource = (song.metadataSourceId ?? song.source ?? '')
+              .trim();
+          final platform = recordedSource.isEmpty
+              ? ''
+              : SourceIdMapping.baseIdOf(recordedSource);
+          origin = PlaybackOrigin(
+            type: ctx.type,
+            id: ctx.id,
+            name: ctx.name,
+            platform: platform.isEmpty ? null : platform,
+            source: recordedSource.isEmpty ? null : recordedSource,
+            sourceMeta: ctx.sourceMeta,
+          );
+        }
+        unawaited(recentRepo.recordPlay(song, origin: origin));
         ref.invalidate(recentlyPlayedProvider);
       };
 

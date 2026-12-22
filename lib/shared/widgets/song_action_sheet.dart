@@ -33,6 +33,7 @@ import '../../features/settings/application/settings_providers.dart';
 import '../../features/settings/data/settings_service.dart';
 import '../../features/plugin/application/plugin_providers.dart';
 import '../../features/plugin/domain/plugin_types.dart';
+import '../../features/plugin/domain/source_id_mapping.dart';
 import 'playlist_manager.dart';
 import 'sleep_timer_picker.dart';
 
@@ -148,6 +149,12 @@ class SongActionSheet extends ConsumerStatefulWidget {
   final VoidCallback? onRemove;
   final bool compactMode;
 
+  /// 调用方传入的来源快照（最近播放记录里保存的来源 + 音乐平台）。
+  ///
+  /// 有值时「更多」弹框会在歌手下方显示「来源：歌单《xxx》」等信息并支持
+  /// 点击跳回对应页面；播放页的 compactMode 不传，改用当前播放上下文。
+  final PlaybackOrigin? origin;
+
   /// 播放页更多菜单里，本地歌曲「编辑标签」的入口。
   ///
   /// 与 [showEditTag] 的区别：那个是列表页用的，内部自己 push 标签编辑页；
@@ -183,6 +190,7 @@ class SongActionSheet extends ConsumerStatefulWidget {
     this.showPlayNextInsteadOfPlay = false,
     this.onEditTag,
     this.onUseAsBackground,
+    this.origin,
   });
 
   static Future<void> show(
@@ -197,6 +205,7 @@ class SongActionSheet extends ConsumerStatefulWidget {
     VoidCallback? onRemove,
     bool showPlayNextInsteadOfPlay = false,
     VoidCallback? onEditTag,
+    PlaybackOrigin? origin,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -215,6 +224,7 @@ class SongActionSheet extends ConsumerStatefulWidget {
         onRemove: onRemove,
         showPlayNextInsteadOfPlay: showPlayNextInsteadOfPlay,
         onEditTag: onEditTag,
+        origin: origin,
       ),
     );
   }
@@ -731,15 +741,16 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
     );
   }
 
-  /// 歌曲 / 歌手 / 专辑（播放页「更多」再加一行「来源」），全部可点击。
+  /// 歌曲 / 歌手 / 来源 / 专辑，全部可点击。
   ///
   /// 歌曲名、歌手名直接搜索；专辑能拿到 id 时打开专辑详情，否则按专辑名到
-  /// 「专辑」分类里搜索，专辑名缺失时不显示专辑行；来源可打开对应的歌单 /
-  /// 榜单 / 专辑 / 作者页。
+  /// 「专辑」分类里搜索，专辑名缺失时不显示专辑行；来源（最近播放记录里的
+  /// 来源，或播放页菜单的当前播放上下文）紧跟在歌手下方，可打开对应的歌单 /
+  /// 榜单 / 专辑 / 作者 / 搜索页。
   Widget _buildMetaRows(ThemeColors colors, {bool includeSource = false}) {
     final song = widget.song;
     final album = _albumName;
-    final sourceRow = includeSource ? _buildSourceRow(colors) : null;
+    final sourceRow = _buildSourceRow(colors, allowLive: includeSource);
     final filePath = song.filePath;
     // 本地歌曲补一行「格式，大小(MB)，时长：hh:mm:ss，比特率:k」，放在专辑下方。
     final localInfo = song.isLocal && filePath != null && filePath.isNotEmpty
@@ -767,6 +778,7 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
               unawaited(_openArtist());
             },
           ),
+        ?sourceRow,
         if (album != null)
           _buildMetaRow(
             colors,
@@ -780,7 +792,6 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
           ),
         if (localInfo != null)
           _buildMetaRow(colors, label: context.tr('信息'), value: localInfo),
-        ?sourceRow,
       ],
     );
   }
@@ -838,86 +849,156 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
     return album;
   }
 
-  /// 「来源」行（播放页「更多」顶部）：显示当前播放来源，
-  /// 歌单（含我的收藏）/ 榜单 / 专辑 / 作者可点击打开来源页。
-  Widget? _buildSourceRow(ThemeColors colors) {
-    final ctx = PlaybackContext.instance;
-    final type = ctx.type;
-    if (type == PlaybackSourceType.unknown) return null;
-    // 电台的歌也是随机从歌单里取的，来源显示成「歌单」；电台一次可能跨多个
-    // 歌单，所以按歌曲查它自己来自哪个歌单，查到才可跳转。
-    final radioPlaylist = type == PlaybackSourceType.radio
-        ? ref.watch(radioSessionProvider)?.songPlaylists[widget.song.id]
-        : null;
-    final clickable = type == PlaybackSourceType.radio
-        ? radioPlaylist != null
-        : canOpenPlaybackSource(type) && (ctx.id ?? '').isNotEmpty;
+  /// 「来源」行：显示当前播放来源（或最近播放记录里保存的来源），
+  /// 歌单（含我的收藏）/ 榜单 / 专辑 / 作者 / 搜索可点击打开来源页。
+  Widget? _buildSourceRow(ThemeColors colors, {required bool allowLive}) {
+    final origin = _resolveOrigin(allowLive: allowLive);
+    if (origin == null || origin.isEmpty) return null;
+    final clickable = _canOpenOrigin(origin);
     return _buildMetaRow(
       colors,
       label: context.tr('来源'),
-      value: _sourceLabel(type, ctx.id),
+      value: _originLabel(origin),
       onTap: clickable ? _openSource : null,
       showChevron: clickable,
       valueColor: clickable ? _colors.primary : _colors.textHint,
     );
   }
 
-  String _sourceLabel(PlaybackSourceType type, String? id) {
-    if (type == PlaybackSourceType.playlist && id == '__favorites__') {
-      return context.tr('我的收藏');
+  /// 解析当前要展示的来源快照。
+  ///
+  /// 优先用调用方传入的持久化来源（最近播放记录），其次在播放页菜单
+  /// （[allowLive]）里用当前播放上下文；电台按歌曲对应的歌单展示。
+  PlaybackOrigin? _resolveOrigin({
+    required bool allowLive,
+    bool watchRadio = true,
+  }) {
+    final stored = widget.origin;
+    if (stored != null && !stored.isEmpty) return stored;
+    if (!allowLive) return null;
+    final ctx = PlaybackContext.instance;
+    if (ctx.type == PlaybackSourceType.unknown) return null;
+
+    // 记录播放时的音乐平台与插件音源，供打开详情页时使用。
+    final songSource =
+        (widget.song.metadataSourceId ?? widget.song.source ?? '').trim();
+    final platform = songSource.isEmpty
+        ? null
+        : SourceIdMapping.baseIdOf(songSource);
+
+    if (ctx.type == PlaybackSourceType.radio) {
+      final session = watchRadio
+          ? ref.watch(radioSessionProvider)
+          : ref.read(radioSessionProvider);
+      final playlist = session?.songPlaylists[widget.song.id];
+      if (playlist != null) {
+        return PlaybackOrigin(
+          type: PlaybackSourceType.playlist,
+          id: playlist.id,
+          name: playlist.title,
+          platform: platform,
+          source: songSource.isEmpty ? null : songSource,
+        );
+      }
     }
-    return switch (type) {
-      PlaybackSourceType.search => context.tr('搜索-歌曲分类'),
-      PlaybackSourceType.playlist => context.tr('歌单'),
-      PlaybackSourceType.rank => context.tr('榜单'),
-      PlaybackSourceType.album => context.tr('专辑'),
-      PlaybackSourceType.artist => context.tr('作者'),
+    return PlaybackOrigin(
+      type: ctx.type,
+      id: ctx.id,
+      name: ctx.name,
+      platform: platform,
+      source: songSource.isEmpty ? null : songSource,
+      sourceMeta: ctx.sourceMeta,
+    );
+  }
+
+  String _originLabel(PlaybackOrigin origin) {
+    final name = (origin.name ?? '').trim();
+    String wrap(String label) {
+      if (name.isEmpty) return context.tr(label);
+      return context.tr('$label《$name》');
+    }
+
+    return switch (origin.type) {
+      PlaybackSourceType.search => wrap('搜索'),
+      PlaybackSourceType.playlist =>
+        origin.id == '__favorites__' && name.isEmpty
+            ? context.tr('我的收藏')
+            : wrap('歌单'),
+      PlaybackSourceType.rank => wrap('榜单'),
+      PlaybackSourceType.album => wrap('专辑'),
+      PlaybackSourceType.artist => wrap('作者'),
       PlaybackSourceType.local => context.tr('本地'),
-      PlaybackSourceType.radio => context.tr('歌单'),
+      PlaybackSourceType.radio => wrap('电台'),
       PlaybackSourceType.unknown => '',
     };
   }
 
+  bool _canOpenOrigin(PlaybackOrigin origin) {
+    switch (origin.type) {
+      case PlaybackSourceType.playlist:
+      case PlaybackSourceType.rank:
+      case PlaybackSourceType.album:
+      case PlaybackSourceType.artist:
+        return (origin.id ?? '').trim().isNotEmpty;
+      case PlaybackSourceType.search:
+        return (origin.name ?? origin.id ?? '').trim().isNotEmpty;
+      case PlaybackSourceType.local:
+      case PlaybackSourceType.radio:
+      case PlaybackSourceType.unknown:
+        return false;
+    }
+  }
+
   /// 关闭菜单后打开来源页：先关掉播放详情页，再跳转到对应页面。
+  ///
+  /// 使用记录下来的音乐平台 / 插件音源打开；原插件已卸载或更换时，
+  /// 由 [openPlaybackSource] / 搜索页回退到同平台的其它可用插件。
   void _openSource() {
     final context = this.context;
     final container = ProviderScope.containerOf(context, listen: false);
     // 跳转过程中菜单 / 播放页都会被关闭，先把来源快照下来。
-    final ctx = PlaybackContext.instance;
-    final type = ctx.type;
+    final origin = _resolveOrigin(
+      allowLive: widget.compactMode,
+      watchRadio: false,
+    );
+    if (origin == null || origin.isEmpty || !_canOpenOrigin(origin)) return;
 
-    // 电台：跳到当前歌曲绑定的那个歌单。
-    if (type == PlaybackSourceType.radio) {
-      final playlist = ref
-          .read(radioSessionProvider)
-          ?.songPlaylists[widget.song.id];
-      if (playlist == null) return;
+    final recordedSource = (origin.source ?? '').trim();
+    final recordedPlatform = (origin.platform ?? '').trim();
+    final songSource =
+        (widget.song.metadataSourceId ?? widget.song.source ?? '').trim();
+    final targetSource = recordedSource.isNotEmpty
+        ? recordedSource
+        : recordedPlatform.isNotEmpty
+        ? recordedPlatform
+        : songSource;
+
+    if (origin.type == PlaybackSourceType.search) {
+      final query = (origin.name ?? origin.id ?? '').trim();
+      if (query.isEmpty) return;
       Navigator.pop(context);
       unawaited(
-        openPlaybackSource(
+        openSearchForQuery(
           container,
-          type: PlaybackSourceType.playlist,
-          id: playlist.id,
-          name: playlist.title,
-          song: widget.song,
+          query,
+          source: targetSource.isEmpty ? null : targetSource,
         ),
       );
       return;
     }
 
-    final id = ctx.id;
-    final name = ctx.name;
-    final meta = ctx.sourceMeta;
-    if (!canOpenPlaybackSource(type) || id == null || id.isEmpty) return;
+    final id = (origin.id ?? '').trim();
+    if (id.isEmpty || !canOpenPlaybackSource(origin.type)) return;
     Navigator.pop(context);
     unawaited(
       openPlaybackSource(
         container,
-        type: type,
+        type: origin.type,
         id: id,
-        name: name,
-        sourceMeta: meta,
+        name: origin.name,
+        sourceMeta: origin.sourceMeta,
         song: widget.song,
+        platform: targetSource.isEmpty ? null : targetSource,
       ),
     );
   }

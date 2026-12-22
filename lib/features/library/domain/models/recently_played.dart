@@ -3,8 +3,8 @@ import '../../../player/domain/models/song.dart';
 /// 歌曲的播放来源：决定播放页 / 列表上的「歌单 / 专辑 / 榜单 / 搜索 / 作者 / 本地」
 /// 标签，以及「回到原处」的目标。
 ///
-/// 注意：**最近播放不再记录来源**，这个枚举只描述「当前正在播放的上下文」
-/// （见 `PlaybackContext`），不参与最近播放的落库。
+/// 最近播放会保存一份来源快照（见 [PlaybackOrigin]），用于在「更多」弹框里
+/// 显示来源并重新打开对应的歌单 / 专辑 / 作者 / 搜索页。
 enum PlaybackSourceType {
   /// 未知来源（例如直接从播放队列开始播放）。
   unknown,
@@ -68,32 +68,113 @@ extension PlaybackSourceTypeX on PlaybackSourceType {
   };
 }
 
+/// 一次播放的来源快照（落库到最近播放记录）。
+///
+/// 除了「歌单 / 专辑 / 作者 / 搜索」等来源信息，还记下播放时这首歌归属的
+/// 音乐平台（[platform]）与具体插件音源（[source]）：之后从最近播放点开
+/// 来源页时，优先用同一个插件；插件被卸载 / 重装换了 id 时，再用
+/// [platform] 回退到其它提供同一平台的插件。
+class PlaybackOrigin {
+  const PlaybackOrigin({
+    required this.type,
+    this.id,
+    this.name,
+    this.platform,
+    this.source,
+    this.sourceMeta,
+  });
+
+  final PlaybackSourceType type;
+
+  /// 歌单 / 榜单 / 专辑 / 作者 id（搜索来源时为搜索关键词）。
+  final String? id;
+
+  /// 展示名称：歌单名 / 专辑名 / 作者名 / 搜索关键词。
+  final String? name;
+
+  /// 音乐平台 id（`wy` / `tx` / `kw` / `kg` …）。
+  final String? platform;
+
+  /// 播放时这首歌归属的插件音源 id（`平台id@插件id` 或裸平台 id）。
+  final String? source;
+
+  /// 专辑 / 作者主页的完整信息（见 `PlaybackContext.sourceMeta`）。
+  final Map<String, dynamic>? sourceMeta;
+
+  bool get isEmpty => type == PlaybackSourceType.unknown;
+
+  Map<String, dynamic> toJson() {
+    return {
+      'type': type.id,
+      if ((id ?? '').trim().isNotEmpty) 'id': id,
+      if ((name ?? '').trim().isNotEmpty) 'name': name,
+      if ((platform ?? '').trim().isNotEmpty) 'platform': platform,
+      if ((source ?? '').trim().isNotEmpty) 'source': source,
+      if (sourceMeta != null) 'sourceMeta': sourceMeta,
+    };
+  }
+
+  factory PlaybackOrigin.fromJson(Map<String, dynamic> json) {
+    final rawMeta = json['sourceMeta'];
+    return PlaybackOrigin(
+      type: PlaybackSourceTypeX.fromId('${json['type'] ?? ''}'),
+      id: json['id']?.toString(),
+      name: json['name']?.toString(),
+      platform: json['platform']?.toString(),
+      source: json['source']?.toString(),
+      sourceMeta: rawMeta is Map
+          ? rawMeta.map((key, value) => MapEntry('$key', value))
+          : null,
+    );
+  }
+}
+
 /// 一条最近播放记录。
 ///
 /// 同一首歌只保留一条：再播一次就刷新播放时间并挪到最前面。
-/// 只存歌曲本身与时间——来源（歌单 / 专辑 / 榜单 …）不再保存，旧记录里
-/// 多出来的字段在 [fromJson] 里会被忽略。
+/// 同时保存最后一次播放的来源快照 [origin]（老记录没有该字段，按无来源处理）。
 class RecentlyPlayedItem {
-  const RecentlyPlayedItem({required this.song, required this.playedAt});
+  const RecentlyPlayedItem({
+    required this.song,
+    required this.playedAt,
+    this.origin,
+  });
 
   final Song song;
 
   /// 最近一次播放时间。
   final DateTime playedAt;
 
+  /// 最近一次播放的来源（含音乐平台）；为空表示没有来源信息。
+  final PlaybackOrigin? origin;
+
   /// 落库用的瘦身版（歌曲不带整段歌词 / 请求头，见 [Song.toPersistJson]）。
   Map<String, dynamic> toPersistJson() {
     return {
       'song': song.toPersistJson(),
       'playedAt': playedAt.toIso8601String(),
+      if (origin != null) 'origin': origin!.toJson(),
     };
   }
 
   factory RecentlyPlayedItem.fromJson(Map<String, dynamic> json) {
+    final rawOrigin = json['origin'];
+    PlaybackOrigin? origin;
+    if (rawOrigin is Map) {
+      try {
+        final parsed = PlaybackOrigin.fromJson(
+          rawOrigin.map((key, value) => MapEntry('$key', value)),
+        );
+        if (!parsed.isEmpty) origin = parsed;
+      } catch (_) {
+        origin = null;
+      }
+    }
     return RecentlyPlayedItem(
       song: Song.fromJson(json['song'] as Map<String, dynamic>),
       playedAt:
           DateTime.tryParse('${json['playedAt'] ?? ''}') ?? DateTime.now(),
+      origin: origin,
     );
   }
 }

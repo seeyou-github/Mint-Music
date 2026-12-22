@@ -23,8 +23,10 @@ class RecentlyPlayedNotifier extends AsyncNotifier<List<RecentlyPlayedItem>> {
     return ref.read(recentlyPlayedRepositoryProvider).loadHistory();
   }
 
-  Future<void> recordPlay(Song song) async {
-    await ref.read(recentlyPlayedRepositoryProvider).recordPlay(song);
+  Future<void> recordPlay(Song song, {PlaybackOrigin? origin}) async {
+    await ref
+        .read(recentlyPlayedRepositoryProvider)
+        .recordPlay(song, origin: origin);
     ref.invalidateSelf();
   }
 
