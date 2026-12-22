@@ -153,7 +153,7 @@ void main() {
       await _pumpBar(tester, count: 200, onChanged: changes.add);
       await tester.tap(_dropdown());
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(InkWell, '第 5 页'));
+      await tester.tap(find.text('第 5 页'));
       await tester.pumpAndSettle();
       expect(changes, [5]);
     });
@@ -178,33 +178,39 @@ void main() {
 
     testWidgets('只显示可达窗口，末尾是「下一页」入口', (tester) async {
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      final changes = <int>[];
-      await _pumpBar(
-        tester,
-        count: 50,
-        current: 8,
-        lastPageKnown: false,
-        onChanged: changes.add,
-      );
-      final tokens = _pageTokens(tester);
-      expect(tokens.first, '1');
-      expect(tokens, contains('8'));
-      expect(tokens, contains('…'));
-      expect(tokens, isNot(contains('50')));
-      await tester.tap(moreButton());
-      expect(changes, [50]);
+      try {
+        final changes = <int>[];
+        await _pumpBar(
+          tester,
+          count: 50,
+          current: 8,
+          lastPageKnown: false,
+          onChanged: changes.add,
+        );
+        final tokens = _pageTokens(tester);
+        expect(tokens.first, '1');
+        expect(tokens, contains('8'));
+        expect(tokens, contains('…'));
+        expect(tokens, isNot(contains('50')));
+        await tester.tap(moreButton());
+        expect(changes, [50]);
+      } finally {
+        semantics.dispose();
+      }
     });
 
     testWidgets('末页已知后不再显示「下一页」入口', (tester) async {
       final semantics = tester.ensureSemantics();
-      addTearDown(semantics.dispose);
-      // 当前页已经追平预留的尾页：已知页数等于页数，不再留「下一页」入口。
-      await _pumpBar(tester, count: 20, current: 20, lastPageKnown: false);
-      expect(moreButton(), findsNothing);
-      // 末页已知：直接显示末页页码，不再有「下一页」入口。
-      await _pumpBar(tester, count: 20, current: 2);
-      expect(moreButton(), findsNothing);
+      try {
+        // 当前页已经追平预留的尾页：已知页数等于页数，不再留「下一页」入口。
+        await _pumpBar(tester, count: 20, current: 20, lastPageKnown: false);
+        expect(moreButton(), findsNothing);
+        // 末页已知：直接显示末页页码，不再有「下一页」入口。
+        await _pumpBar(tester, count: 20, current: 2);
+        expect(moreButton(), findsNothing);
+      } finally {
+        semantics.dispose();
+      }
     });
   });
 
