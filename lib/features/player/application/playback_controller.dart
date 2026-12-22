@@ -1576,6 +1576,9 @@ class PlaybackController extends StateNotifier<PlaybackState> {
         state = state.copyWith(
           isLoading: false,
           currentSong: currentSongToPlay,
+          // Song 的相等性只看 id：解析出的音源 / 封面 / 音质变化必须强制替换，
+          // 否则 copyWith 会当成「没变化」直接返回旧 state。
+          forceCurrentSong: true,
         );
         // 同步更新队列中的歌曲，确保本地列表等 UI 显示正确的封面
         if (!identical(currentSongToPlay, song)) {
@@ -1607,7 +1610,11 @@ class PlaybackController extends StateNotifier<PlaybackState> {
                 .timeout(_audioSetTimeout);
             await _startPlayback(requestId: requestId);
             await _applyResumeTarget(song, resumeTarget, requestId: requestId);
-            state = state.copyWith(isLoading: false, currentSong: localSong);
+            state = state.copyWith(
+              isLoading: false,
+              currentSong: localSong,
+              forceCurrentSong: true,
+            );
             _replaceSongInQueue(index, localSong);
             return;
           } catch (error) {
@@ -1869,7 +1876,13 @@ class PlaybackController extends StateNotifier<PlaybackState> {
       }
 
       // CeruMusic: 不乐观设 isPlaying
-      state = state.copyWith(isLoading: false, currentSong: currentSongToPlay);
+      state = state.copyWith(
+        isLoading: false,
+        currentSong: currentSongToPlay,
+        // 解析地址会把 source 改写成实际播放插件；Song 相等性只看 id，
+        // 不强制替换的话播放页会一直显示旧音源（数据源）。
+        forceCurrentSong: true,
+      );
 
       _errorListenerSub = _mountOneTimeErrorListener(
         requestId,

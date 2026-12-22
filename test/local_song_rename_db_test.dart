@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mintmusic/core/platform/app_paths.dart';
 import 'package:mintmusic/core/storage/app_database.dart';
 import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/local/data/local_music_repository.dart';
 import 'package:mintmusic/features/local/domain/services/local_song_rename_service.dart';
 import 'package:mintmusic/features/player/domain/models/song.dart';
+import 'helpers/test_path_provider.dart';
 
 /// 本地歌曲改名后「按歌曲 id / 路径归属」的数据迁移。
 ///
@@ -18,6 +21,18 @@ void main() {
   const playlistId = 'test_song_rename_playlist';
   const oldPath = r'D:\Music\old name.mp3';
   const newPath = r'D:\Music\new name.mp3';
+
+  late Directory testRoot;
+  setUpAll(() {
+    testRoot = Directory.systemTemp.createTempSync('mint_rename_db_test');
+    AppPaths.debugRootOverride = testRoot.path;
+  });
+  tearDownAll(() {
+    AppPaths.debugRootOverride = null;
+    try {
+      testRoot.deleteSync(recursive: true);
+    } catch (_) {}
+  });
 
   Song buildSong(String id, String path, String coverKey) => Song(
     id: id,
@@ -57,6 +72,7 @@ void main() {
   }
 
   setUp(() async {
+    mockPlatformDirectoriesForTest(testRoot);
     await AppDatabase.debugResetForTests();
     AppPreferences.debugResetForTests();
     await cleanUp();

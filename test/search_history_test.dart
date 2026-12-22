@@ -5,6 +5,7 @@ import 'package:mintmusic/core/platform/app_paths.dart';
 import 'package:mintmusic/core/storage/app_database.dart';
 import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/discover/application/search_providers.dart';
+import 'helpers/test_path_provider.dart';
 
 /// 搜索历史的落盘 / 恢复回归测试。
 ///
@@ -16,6 +17,7 @@ void main() {
   test('搜索历史写入临时库并在「重启」后按时间倒序恢复', () async {
     final dir = Directory.systemTemp.createTempSync('mintmusic_search_test');
     AppPaths.debugRootOverride = dir.path;
+    mockPlatformDirectoriesForTest(dir);
     await AppDatabase.debugResetForTests();
     AppPreferences.debugResetForTests();
     try {

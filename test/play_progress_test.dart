@@ -6,6 +6,7 @@ import 'package:mintmusic/core/storage/app_database.dart';
 import 'package:mintmusic/core/storage/app_preferences.dart';
 import 'package:mintmusic/features/player/application/play_progress_providers.dart';
 import 'package:mintmusic/features/player/data/play_progress_store.dart';
+import 'helpers/test_path_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +34,7 @@ void main() {
     test('只在进度变大时保存（重复播放 / 往回拖不覆盖）', () async {
       final dir = Directory.systemTemp.createTempSync('mintmusic_played_test');
       AppPaths.debugRootOverride = dir.path;
+      mockPlatformDirectoriesForTest(dir);
       try {
         final notifier = PlayedProgressNotifier(PlayProgressStore());
         await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -74,6 +76,7 @@ void main() {
     test('按最远进度折算：往回拖不影响续播点', () async {
       final dir = Directory.systemTemp.createTempSync('mintmusic_resume_test');
       AppPaths.debugRootOverride = dir.path;
+      mockPlatformDirectoriesForTest(dir);
       try {
         final notifier = PlayedProgressNotifier(PlayProgressStore());
         await notifier.ready.timeout(const Duration(seconds: 5));
@@ -110,6 +113,7 @@ void main() {
     test('没记录 / 太靠前 / 听完 / 接近结尾都返回 0（从头播）', () async {
       final dir = Directory.systemTemp.createTempSync('mintmusic_resume_q');
       AppPaths.debugRootOverride = dir.path;
+      mockPlatformDirectoriesForTest(dir);
       try {
         final notifier = PlayedProgressNotifier(PlayProgressStore());
         await notifier.ready.timeout(const Duration(seconds: 5));
