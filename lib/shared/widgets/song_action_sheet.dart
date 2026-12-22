@@ -762,6 +762,8 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
           colors,
           label: context.tr('歌曲'),
           value: song.title,
+          // 歌名必须完整显示：宽度不够时自动换行，不限行数、不省略。
+          wrap: true,
           // 复制纯歌名；搜索带「- 歌手」后缀（见 [_songSearchKeyword]）。
           onTap: () {
             _copyMetaValue(song.title);
@@ -773,6 +775,8 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
             colors,
             label: context.tr('歌手'),
             value: song.artist,
+            // 歌手名同样完整显示，宽度不够就换行。
+            wrap: true,
             onTap: () {
               _copyMetaValue(song.artist);
               unawaited(_openArtist());
@@ -803,6 +807,7 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
     VoidCallback? onTap,
     bool showChevron = false,
     Color? valueColor,
+    bool wrap = false,
   }) {
     return InkWell(
       onTap: onTap,
@@ -812,6 +817,9 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
           vertical: AppSpacing.md,
         ),
         child: Row(
+          crossAxisAlignment: wrap
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
           children: [
             Icon(
               Icons.format_list_bulleted,
@@ -824,15 +832,24 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
               style: TextStyle(fontSize: 15, color: _colors.textSecondary),
             ),
             Expanded(
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  color: valueColor ?? _colors.textPrimary,
-                ),
-              ),
+              child: wrap
+                  ? Text(
+                      value,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: valueColor ?? _colors.textPrimary,
+                      ),
+                    )
+                  : Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: valueColor ?? _colors.textPrimary,
+                      ),
+                    ),
             ),
             if (showChevron)
               Icon(Icons.chevron_right, size: 18, color: _colors.textHint),
