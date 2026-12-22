@@ -737,7 +737,14 @@ class _PlayerSourceTag extends ConsumerWidget {
     final song = ref.read(playbackControllerProvider).currentSong;
     // 在线歌曲下载过、这次播的是本地文件：标签统一显示「本地歌曲」。
     final fromDownload = song?.playedFromDownload == true;
-    final sourceId = (song?.displaySource ?? '').trim();
+    // 播放页要显示「实际在用的播放插件」：解析出地址后 song.source 会被改写成
+    // 真正提供地址的插件（平台id@插件id）。不能读 displaySource——它优先取
+    // preferredSource（歌单 / 搜索绑定的插件），从数据源歌单打开的歌那里记的
+    // 是只提供元数据的数据源插件，会显示成「xx（数据源）」。
+    final actualSource = (song?.source ?? '').trim();
+    final sourceId = actualSource.isNotEmpty
+        ? actualSource
+        : (song?.displaySource ?? '').trim();
     // 太窄时放不下图标 + 文字，直接不显示（封面本身已经很小了）。
     if (song == null || (!fromDownload && sourceId.isEmpty) || maxWidth < 56) {
       return const SizedBox.shrink();
