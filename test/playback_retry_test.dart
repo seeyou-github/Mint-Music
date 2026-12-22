@@ -929,6 +929,12 @@ void main() {
       await controller.setQueue([a, b, c], startIndex: 1);
       await pumpEventQueue();
       expectSelectedB(playing: true);
+      // 临时诊断：确认解析结果里的 source 是否一路写进了当前歌曲。
+      print(
+        '[TEST] resolver source=${sources.results['b']?.source} '
+        'state source=${controller.playbackState.currentSong?.source} '
+        'queue source=${controller.playbackState.queue[1].source}',
+      );
       expect(
         controller.playbackState.currentSong?.source,
         'wy@playback-plugin',

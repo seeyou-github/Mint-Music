@@ -206,7 +206,9 @@ class AppPaths {
   /// 存放「不能丢」的数据：我的收藏、收藏歌单、每首歌的已听进度。
   /// 变更后立即落盘。
   static Future<Directory> databaseDirectory() async {
-    if (usesAppDataLayout) {
+    // 测试里通过 debugRootOverride 指定临时目录时，非 Windows / Android 也要
+    // 走同一套相对路径，否则会落到 path_provider 在 CI 上不可用的目录。
+    if (usesAppDataLayout || debugRootOverride != null) {
       return _subDirectory(p.join(configFolderName, databaseFolderName));
     }
     final base = await getApplicationSupportDirectory();
@@ -218,7 +220,7 @@ class AppPaths {
   /// 存放「丢了可以重新生成」的高频数据：本地歌曲列表、最近播放、缓存索引。
   /// 写入会合并延迟落盘，减少 SSD 写入次数。
   static Future<Directory> cacheDatabaseDirectory() async {
-    if (usesAppDataLayout) {
+    if (usesAppDataLayout || debugRootOverride != null) {
       return _subDirectory(p.join(tempFolderName, databaseFolderName));
     }
     final base = await getApplicationCacheDirectory();
