@@ -203,7 +203,7 @@ PluginInfo _plugin(
   type: isDataSource ? 'mf' : 'lx',
   isEnabled: isEnabled,
   installTime: DateTime.utc(2026, 1, 2, 3, 4, 5),
-  supportedSources: const [
+  supportedSources: [
     PluginSource(id: 'wy', name: '网易云音乐', qualities: ['128k', 'flac']),
   ],
   // Metadata only: none of these paths or URLs may be accessed by the fakes.
@@ -295,7 +295,7 @@ void main() {
       'multi-source plugins keep their declared source order within groups',
       () {
         final multi = _plugin('multi', isDataSource: true).copyWith(
-          supportedSources: const [
+          supportedSources: [
             PluginSource(id: 'tx', name: 'QQ音乐', qualities: ['320k']),
             PluginSource(id: 'wy', name: '网易云音乐', qualities: ['flac']),
           ],

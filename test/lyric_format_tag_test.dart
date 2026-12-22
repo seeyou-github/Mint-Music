@@ -13,7 +13,7 @@ void main() {
           body: Column(
             children: [
               LyricFormatTag(format: 'YRC', colors: ThemeColors.light),
-              LyricFormatTag(format: 'TTML', dark: true),
+              LyricFormatTag(format: 'TTML', colors: ThemeColors.dark),
             ],
           ),
         ),

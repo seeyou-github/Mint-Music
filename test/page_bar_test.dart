@@ -13,7 +13,7 @@ Future<void> _pumpBar(
   WidgetTester tester, {
   int current = 1,
   int count = 20,
-  bool totalKnown = true,
+  bool lastPageKnown = true,
   bool loading = false,
   double width = 1200,
   double textScale = 1,
@@ -42,7 +42,7 @@ Future<void> _pumpBar(
                 child: PageBar(
                   currentPage: current,
                   pageCount: count,
-                  totalKnown: totalKnown,
+                  lastPageKnown: lastPageKnown,
                   loading: loading,
                   onChanged: onChanged ?? (_) {},
                 ),
@@ -74,7 +74,7 @@ bool _enabled(WidgetTester tester, String label) =>
 void main() {
   test('旧调用默认总页数已知', () {
     final bar = PageBar(currentPage: 1, pageCount: 21, onChanged: (_) {});
-    expect(bar.totalKnown, isTrue);
+    expect(bar.lastPageKnown, isTrue);
   });
 
   group('页码窗口', () {
@@ -313,7 +313,7 @@ void main() {
         tester,
         count: 50,
         current: 8,
-        totalKnown: false,
+        lastPageKnown: false,
         onChanged: changes.add,
       );
       expect(_pageTokens(tester), [
@@ -334,7 +334,7 @@ void main() {
       expect(find.text('尾页'), findsNothing);
       await tester.tap(_button('下一页'));
       expect(changes, [9]);
-      await _pumpBar(tester, count: 50, totalKnown: false);
+      await _pumpBar(tester, count: 50, lastPageKnown: false);
       expect(_pageTokens(tester), [for (var i = 1; i <= 8; i++) '$i']);
     });
 
@@ -344,24 +344,24 @@ void main() {
         tester,
         count: 4,
         current: 3,
-        totalKnown: false,
+        lastPageKnown: false,
         onChanged: changes.add,
       );
       expect(_pageTokens(tester), ['1', '2', '3', '4']);
       await tester.tap(_button('4'));
       expect(changes, [4]);
-      await _pumpBar(tester, count: 4, current: 4, totalKnown: false);
+      await _pumpBar(tester, count: 4, current: 4, lastPageKnown: false);
       expect(_enabled(tester, '下一页'), isFalse);
     });
 
     testWidgets('调用方结束加载后切换已知布局，也可重新切回未知', (tester) async {
-      await _pumpBar(tester, count: 50, current: 8, totalKnown: false);
+      await _pumpBar(tester, count: 50, current: 8, lastPageKnown: false);
       await _pumpBar(tester, count: 30, current: 8);
       expect(_pageTokens(tester).last, '30');
       expect(find.text('共 30 页'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
       await tester.enterText(find.byType(TextField), '25');
-      await _pumpBar(tester, count: 30, current: 8, totalKnown: false);
+      await _pumpBar(tester, count: 30, current: 8, lastPageKnown: false);
       expect(find.byType(TextField), findsNothing);
       expect(find.textContaining('共 '), findsNothing);
       expect(find.text('30'), findsNothing);
@@ -436,7 +436,7 @@ void main() {
             brightness: brightness,
             count: 50,
             current: 8,
-            totalKnown: false,
+            lastPageKnown: false,
           );
           expect(tester.takeException(), isNull);
           await _pumpBar(

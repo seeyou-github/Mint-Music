@@ -83,7 +83,7 @@ class _PaginationPreviewState extends State<PaginationPreview> {
                       child: PageBar(
                         currentPage: pager.page,
                         pageCount: pager.pageCount(loaded, hasMore: hasMore, total: known ? total : null),
-                        totalKnown: known || !hasMore,
+                        lastPageKnown: known || !hasMore,
                         loading: loading,
                         onChanged: jump,
                       ),

@@ -128,6 +128,7 @@ class _Host implements PluginHost {
     Map<String, dynamic> artistItem, {
     int page = 1,
     String type = 'music',
+    String order = 'time',
   }) => _reply('artist', page);
 
   @override
