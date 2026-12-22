@@ -601,12 +601,19 @@ class MusicSourceManager {
   bool _pluginSourceSupportsSearch(String sourceId) {
     final (baseId, pluginId) = splitSourceId(sourceId);
     for (final host in _pluginService.enabledPlugins) {
-      if (pluginId != null &&
-          _pluginService.getPluginIdForHost(host) != pluginId) {
+      final hostPluginId = _pluginService.getPluginIdForHost(host);
+      if (pluginId != null && hostPluginId != pluginId) {
         continue;
       }
       final pluginSourceId = _getSourceIdForHost(host, baseId);
       if (pluginSourceId == null) continue;
+      // 用户在插件管理页关掉的音源等同于不存在。
+      if (!isPluginSourceEnabled(
+        hostPluginId,
+        _pluginSourceKey(host, pluginSourceId),
+      )) {
+        continue;
+      }
       final actions = host.sourceActions[pluginSourceId] ?? const <String>[];
       if (actions
           .map((action) => action.toLowerCase())
@@ -624,12 +631,21 @@ class MusicSourceManager {
   bool _pluginSourceCanResolveUrls(String sourceId) {
     final (baseId, pluginId) = splitSourceId(sourceId);
     for (final host in _pluginService.enabledPlugins) {
-      if (pluginId != null &&
-          _pluginService.getPluginIdForHost(host) != pluginId) {
+      final hostPluginId = _pluginService.getPluginIdForHost(host);
+      if (pluginId != null && hostPluginId != pluginId) {
         continue;
       }
       final pluginSourceId = _getSourceIdForHost(host, baseId);
       if (pluginSourceId == null) continue;
+      // 用户在插件管理页关掉的音源不能再算「能解析播放地址」：
+      // 数据源播放源的自动发现 / 手动列表过滤 / 收藏绑定都依赖这里，
+      // 漏掉这一步会让被关闭的音源（如星海的酷我源）继续出现在播放源里。
+      if (!isPluginSourceEnabled(
+        hostPluginId,
+        _pluginSourceKey(host, pluginSourceId),
+      )) {
+        continue;
+      }
       final actions = host.sourceActions[pluginSourceId] ?? const <String>[];
       if (actions
           .map((action) => action.toLowerCase())
