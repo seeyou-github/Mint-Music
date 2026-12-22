@@ -65,9 +65,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('第一行歌词'), findsOneWidget);
-    expect(find.text('the first line'), findsOneWidget);
-    expect(find.text('第二行歌词'), findsOneWidget);
+    // 默认配置开启描边：每行由「描边层 + 正文层」两个 Text 叠成。
+    expect(find.text('第一行歌词'), findsNWidgets(2));
+    expect(find.text('the first line'), findsNWidgets(2));
+    expect(find.text('第二行歌词'), findsNWidgets(2));
     expect(find.text('第三行歌词'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -86,10 +87,10 @@ void main() {
 
     // 第二行仍在第二槽位（下方），第三行预载到第一槽位（上方）。
     expect(find.text('第一行歌词'), findsNothing);
-    expect(find.text('第二行歌词'), findsOneWidget);
-    expect(find.text('第三行歌词'), findsOneWidget);
-    final secondTop = tester.getTopLeft(find.text('第二行歌词')).dy;
-    final thirdTop = tester.getTopLeft(find.text('第三行歌词')).dy;
+    expect(find.text('第二行歌词'), findsNWidgets(2));
+    expect(find.text('第三行歌词'), findsNWidgets(2));
+    final secondTop = tester.getTopLeft(find.text('第二行歌词').first).dy;
+    final thirdTop = tester.getTopLeft(find.text('第三行歌词').first).dy;
     expect(thirdTop, lessThan(secondTop));
     expect(tester.takeException(), isNull);
   });
@@ -108,7 +109,7 @@ void main() {
 
     expect(find.text('第一行歌词'), findsNothing);
     expect(find.text('第二行歌词'), findsNothing);
-    expect(find.text('第三行歌词'), findsOneWidget);
+    expect(find.text('第三行歌词'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 
@@ -127,7 +128,7 @@ void main() {
     );
     await tester.pump();
 
-    final text = tester.widget<Text>(find.text('第一行歌词'));
+    final text = tester.widgetList<Text>(find.text('第一行歌词')).last;
     expect(text.style?.fontFamily, 'FZLantingHei');
     expect(text.style?.fontWeight, FontWeight.w800);
     expect(
@@ -150,7 +151,7 @@ void main() {
     await tester.pump();
 
     expect(find.byIcon(Icons.drag_indicator), findsNothing);
-    expect(find.text('第一行歌词'), findsOneWidget);
+    expect(find.text('第一行歌词'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 
@@ -267,7 +268,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('暂无歌词'), findsOneWidget);
+    expect(find.text('暂无歌词'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 }

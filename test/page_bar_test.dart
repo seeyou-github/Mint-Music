@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mintmusic/core/l10n/app_locale.dart';
 import 'package:mintmusic/core/l10n/l10n.dart';
 import 'package:mintmusic/core/theme/theme_provider.dart';
+import 'package:mintmusic/features/player/application/mini_player_visibility.dart';
 import 'package:mintmusic/shared/widgets/page_bar.dart';
 
 Future<void> _pumpBar(
@@ -29,6 +30,9 @@ Future<void> _pumpBar(
         themeColorsProvider.overrideWithValue(
           brightness == Brightness.light ? ThemeColors.light : ThemeColors.dark,
         ),
+        // PageBar 会 watches 迷你播放器可见性来计算底部留白；这里只测分页条，
+        // 不要把真实的播放控制器（依赖 AudioService）拉进来。
+        miniPlayerVisibleProvider.overrideWithValue(false),
       ],
       child: L10n(
         locale: locale,

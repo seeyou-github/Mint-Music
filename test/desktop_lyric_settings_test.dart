@@ -11,15 +11,15 @@ void main() {
     test('默认值', () {
       final s = DesktopLyricSettings.defaults;
       expect(s.enable, false);
-      // Windows 端默认字号已从 42 调整为 50（配置版本 v4）。
-      expect(s.fontSize, Platform.isWindows ? 50 : 18);
+      // Windows 默认 50px、手机 26sp（配置版本 v5）。
+      expect(s.fontSize, Platform.isWindows ? 50 : 26);
       expect(s.positionX, 50);
-      expect(s.positionY, Platform.isWindows ? 85 : 0);
+      expect(s.positionY, Platform.isWindows ? 100 : 0);
       expect(s.playedColor, 0xFF07C556);
       expect(s.unplayColor, 0xFFFFFFFF);
       expect(s.shadowColor, 0x99000000);
-      // 描边默认关闭，老用户升级后观感不变。
-      expect(s.strokeColor, 0x00000000);
+      // v5 起默认开启描边：深紫黑半透明。
+      expect(s.strokeColor, 0xD21F1929);
       expect(s.strokeWidth, 0.06);
     });
 
@@ -85,12 +85,12 @@ void main() {
       }
     }, skip: !Platform.isAndroid && !Platform.isWindows);
 
-    test('旧配置没有描边字段时回落到不描边，宽度越界被夹紧', () {
+    test('配置缺少描边字段时回落到默认描边，宽度越界被夹紧', () {
       final legacy = DesktopLyricSettings.fromJson({
         'v': DesktopLyricSettings.configVersion,
         'playedColor': 0xFFEC4899,
       });
-      expect(legacy.strokeColor, 0x00000000);
+      expect(legacy.strokeColor, DesktopLyricSettings.defaults.strokeColor);
       expect(legacy.strokeWidth, 0.06);
       expect(legacy.playedColor, 0xFFEC4899);
 

@@ -11,14 +11,11 @@ import 'package:mintmusic/features/player/domain/models/song.dart';
 ///
 /// 用临时目录当 `AppData`，不碰真实数据。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late Directory downloadDir;
 
-  DownloadTask makeTask(
-    Song song,
-    String filePath, {
-    String quality = '320k',
-  }) {
+  DownloadTask makeTask(Song song, String filePath, {String quality = '320k'}) {
     return DownloadTask(
       id: 'task-${song.id}',
       song: song,
@@ -67,9 +64,7 @@ void main() {
 
   test('写入后能按歌曲查到：路径、大小、文件存在、歌曲信息都在', () async {
     final file = await writeAudio('歌手 - 歌曲.mp3', 4096);
-    await DownloadRecordStore.save(
-      makeTask(makeSong('wy_1'), file.path),
-    );
+    await DownloadRecordStore.save(makeTask(makeSong('wy_1'), file.path));
 
     final records = await DownloadRecordStore.findBySong('wy_1');
     expect(records, hasLength(1));

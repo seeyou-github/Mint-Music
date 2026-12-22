@@ -58,7 +58,9 @@ class _PaginationPreviewState extends State<PaginationPreview> {
       child: L10n(
         locale: AppLocale.zhCn,
         child: MaterialApp(
-          theme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
+          theme: ThemeData(
+            brightness: dark ? Brightness.dark : Brightness.light,
+          ),
           home: Scaffold(
             backgroundColor: colors.background,
             body: SafeArea(
@@ -69,20 +71,39 @@ class _PaginationPreviewState extends State<PaginationPreview> {
                       spacing: 12,
                       children: [
                         for (final n in [1, 10, 20, 40])
-                          TextButton(onPressed: () => choose(n), child: Text('$n 页')),
-                        TextButton(onPressed: () => choose(24, isKnown: false), child: const Text('未知总数')),
-                        TextButton(onPressed: () => setState(() => dark = !dark), child: const Text('切换深浅色')),
-                        TextButton(onPressed: () => setState(() => narrow = !narrow), child: const Text('切换 320 宽度')),
+                          TextButton(
+                            onPressed: () => choose(n),
+                            child: Text('$n 页'),
+                          ),
+                        TextButton(
+                          onPressed: () => choose(24, isKnown: false),
+                          child: const Text('未知总数'),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() => dark = !dark),
+                          child: const Text('切换深浅色'),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() => narrow = !narrow),
+                          child: const Text('切换 320 宽度'),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 48),
-                    Text('当前页 ${pager.page}；已加载 $loaded；末页 ${!hasMore}', style: TextStyle(color: colors.textPrimary)),
+                    Text(
+                      '当前页 ${pager.page}；已加载 $loaded；末页 ${!hasMore}',
+                      style: TextStyle(color: colors.textPrimary),
+                    ),
                     const SizedBox(height: 16),
                     SizedBox(
                       width: narrow ? 320 : 1200,
                       child: PageBar(
                         currentPage: pager.page,
-                        pageCount: pager.pageCount(loaded, hasMore: hasMore, total: known ? total : null),
+                        pageCount: pager.pageCount(
+                          loaded,
+                          hasMore: hasMore,
+                          total: known ? total : null,
+                        ),
                         lastPageKnown: known || !hasMore,
                         loading: loading,
                         onChanged: jump,
@@ -92,7 +113,11 @@ class _PaginationPreviewState extends State<PaginationPreview> {
                     for (final current in [1, 8, 20])
                       SizedBox(
                         width: narrow ? 320 : 1200,
-                        child: PageBar(currentPage: current, pageCount: 20, onChanged: (_) {}),
+                        child: PageBar(
+                          currentPage: current,
+                          pageCount: 20,
+                          onChanged: (_) {},
+                        ),
                       ),
                   ],
                 ),

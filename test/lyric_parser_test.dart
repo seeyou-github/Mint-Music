@@ -204,7 +204,7 @@ void main() {
 
     test('超过阈值的长歌词走 isolate 后结果仍一致', () async {
       final lrc = List.generate(
-        1200,
+        1600,
         (i) =>
             '[${(i ~/ 60).toString().padLeft(2, '0')}:'
             '${(i % 60).toString().padLeft(2, '0')}.00]第 $i 行歌词内容',

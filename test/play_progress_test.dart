@@ -8,6 +8,7 @@ import 'package:mintmusic/features/player/application/play_progress_providers.da
 import 'package:mintmusic/features/player/data/play_progress_store.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('playedProgressLabel', () {
     test('没听过 / 不足 1% 不显示标签', () {
       expect(playedProgressLabel(null), isNull);

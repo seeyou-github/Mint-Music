@@ -155,9 +155,7 @@ class _PlayQueueSheetContentState
     // 不需要关闭弹层再重新打开。
     // 分字段 select：播放进度每 200ms 变一次整包 state（队列/下标不变），
     // 不 select 的话弹层在播放期间每秒重建 5 次。
-    final queue = ref.watch(
-      playbackControllerProvider.select((s) => s.queue),
-    );
+    final queue = ref.watch(playbackControllerProvider.select((s) => s.queue));
     final currentIndex = ref.watch(
       playbackControllerProvider.select((s) => s.currentIndex),
     );
@@ -189,240 +187,258 @@ class _PlayQueueSheetContentState
         color: queueColors.dialogSurface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      child: SafeArea(
-        // 之前这里给迷你播放器预留了 70px 底部空间，但弹层是根导航上的
-        // 模态面板，弹出时迷你播放器被遮罩盖住根本看不见，纯浪费一段
-        // 列表高度；列表直接贴到安全区底边（手势导航条由 SafeArea 避开）。
-        child: DraggableScrollableSheet(
-          initialChildSize: 0.6,
-          minChildSize: 0.3,
-          maxChildSize: 0.9,
-          expand: false,
-          builder: (context, scrollController) => Stack(
-            children: [
-              Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          context.tr('播放队列'),
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: queueColors.textPrimary,
+      // ListTile 的 hover / ink 效果画在最近的 Material 上；背景色容器与
+      // 列表之间必须有它，否则 debug 构建会断言「ink splashes may be
+      // invisible」，弹层里的列表甚至建不起来。
+      child: Material(
+        type: MaterialType.transparency,
+        child: SafeArea(
+          // 之前这里给迷你播放器预留了 70px 底部空间，但弹层是根导航上的
+          // 模态面板，弹出时迷你播放器被遮罩盖住根本看不见，纯浪费一段
+          // 列表高度；列表直接贴到安全区底边（手势导航条由 SafeArea 避开）。
+          child: DraggableScrollableSheet(
+            initialChildSize: 0.6,
+            minChildSize: 0.3,
+            maxChildSize: 0.9,
+            expand: false,
+            builder: (context, scrollController) => Stack(
+              children: [
+                Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            context.tr('播放队列'),
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: queueColors.textPrimary,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              Text(
+                                context.tr('${queue.length}首'),
+                                style: TextStyle(color: queueColors.textHint),
+                              ),
+                              const SizedBox(width: 16),
+                              GestureDetector(
+                                onTap: () {
+                                  widget.controller.clearQueue();
+                                  Navigator.pop(context);
+                                },
+                                child: Text(
+                                  context.tr('清空'),
+                                  style: TextStyle(
+                                    color: primary,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (queue.isEmpty)
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            context.tr('播放队列为空'),
+                            style: TextStyle(color: queueColors.textHint),
                           ),
                         ),
-                        Row(
-                          children: [
-                            Text(
-                              context.tr('${queue.length}首'),
-                              style: TextStyle(color: queueColors.textHint),
-                            ),
-                            const SizedBox(width: 16),
-                            GestureDetector(
-                              onTap: () {
-                                widget.controller.clearQueue();
-                                Navigator.pop(context);
-                              },
-                              child: Text(
-                                context.tr('清空'),
-                                style: TextStyle(color: primary, fontSize: 14),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (queue.isEmpty)
-                    Expanded(
-                      child: Center(
-                        child: Text(
-                          context.tr('播放队列为空'),
-                          style: TextStyle(color: queueColors.textHint),
-                        ),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: ListView.builder(
-                        controller: _listScrollController,
-                        itemCount: queue.length,
-                        // 与定位用的行高常量一致，避免估算行高累积误差
-                        itemExtent: _kQueueItemExtent,
-                        addAutomaticKeepAlives: false,
-                        addRepaintBoundaries: true,
-                        itemBuilder: (context, index) {
-                          final queueSong = queue[index];
-                          final isCurrent = index == currentIndex;
-                          // 黑名单歌曲：只显示、不可播放，播放时会自动跳过。
-                          final blocked = blacklist.isBlocked(queueSong);
-                          // 序号列宽度按队列最大序号的位数自适应：序号列 + 间距 + 封面。
-                          final indexWidth = songIndexWidth(
-                            context,
-                            maxIndex: queue.length,
-                            fontSize: 11,
-                          );
-                          return ListTile(
-                            enabled: !blocked,
-                            leading: SizedBox(
-                              width: indexWidth + (hideCover ? 0 : 4 + 44),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  // 序号：当前播放歌曲用播放图标，其他用数字
-                                  SizedBox(
-                                    width: indexWidth,
-                                    child: isCurrent
-                                        ? Icon(
-                                            Icons.play_arrow,
-                                            size: 14,
-                                            color: primary,
-                                          )
-                                        : Padding(
-                                            padding: EdgeInsets.only(left: 2),
-                                            child: Text(
-                                              '${index + 1}',
-                                              textAlign: TextAlign.start,
-                                              maxLines: 1,
-                                              softWrap: false,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: queueColors.textHint,
+                      )
+                    else
+                      Expanded(
+                        child: ListView.builder(
+                          controller: _listScrollController,
+                          itemCount: queue.length,
+                          // 与定位用的行高常量一致，避免估算行高累积误差
+                          itemExtent: _kQueueItemExtent,
+                          addAutomaticKeepAlives: false,
+                          addRepaintBoundaries: true,
+                          itemBuilder: (context, index) {
+                            final queueSong = queue[index];
+                            final isCurrent = index == currentIndex;
+                            // 黑名单歌曲：只显示、不可播放，播放时会自动跳过。
+                            final blocked = blacklist.isBlocked(queueSong);
+                            // 序号列宽度按队列最大序号的位数自适应：序号列 + 间距 + 封面。
+                            final indexWidth = songIndexWidth(
+                              context,
+                              maxIndex: queue.length,
+                              fontSize: 11,
+                            );
+                            return ListTile(
+                              enabled: !blocked,
+                              leading: SizedBox(
+                                width: indexWidth + (hideCover ? 0 : 4 + 44),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    // 序号：当前播放歌曲用播放图标，其他用数字
+                                    SizedBox(
+                                      width: indexWidth,
+                                      child: isCurrent
+                                          ? Icon(
+                                              Icons.play_arrow,
+                                              size: 14,
+                                              color: primary,
+                                            )
+                                          : Padding(
+                                              padding: EdgeInsets.only(left: 2),
+                                              child: Text(
+                                                '${index + 1}',
+                                                textAlign: TextAlign.start,
+                                                maxLines: 1,
+                                                softWrap: false,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: queueColors.textHint,
+                                                ),
                                               ),
                                             ),
+                                    ),
+                                    if (!hideCover) ...[
+                                      const SizedBox(width: 4),
+                                      // 封面：内嵌封面歌曲通过 MediaStore 提取
+                                      Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
                                           ),
-                                  ),
-                                  if (!hideCover) ...[
-                                    const SizedBox(width: 4),
-                                    // 封面：内嵌封面歌曲通过 MediaStore 提取
-                                    Container(
-                                      width: 44,
-                                      height: 44,
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(8),
-                                        color: queueColors.surfaceVariant,
-                                      ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: MusicCoverImage(
-                                          url: queueSong.coverUrl,
-                                          songId: queueSong.id,
-                                          filePath: queueSong.filePath,
-                                          mediaStoreId: queueSong.mediaStoreId,
-                                          fit: BoxFit.cover,
-                                          errorWidget: Icon(
-                                            Icons.music_note,
-                                            size: 20,
-                                            color: isCurrent
-                                                ? primary
-                                                : queueColors.textHint,
+                                          color: queueColors.surfaceVariant,
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          child: MusicCoverImage(
+                                            url: queueSong.coverUrl,
+                                            songId: queueSong.id,
+                                            filePath: queueSong.filePath,
+                                            mediaStoreId:
+                                                queueSong.mediaStoreId,
+                                            fit: BoxFit.cover,
+                                            errorWidget: Icon(
+                                              Icons.music_note,
+                                              size: 20,
+                                              color: isCurrent
+                                                  ? primary
+                                                  : queueColors.textHint,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
+                                    ],
                                   ],
-                                ],
-                              ),
-                            ),
-                            title: Text(
-                              queueSong.title,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: blocked
-                                    // 黑名单歌曲名颜色更浅
-                                    ? queueColors.textPrimary.withValues(
-                                        alpha: 0.45,
-                                      )
-                                    : (isCurrent
-                                          ? primary
-                                          : queueColors.textPrimary),
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Row(
-                              children: [
-                                if (blocked) ...[
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                      vertical: 1,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.error.withValues(
-                                        alpha: 0.15,
-                                      ),
-                                      borderRadius: BorderRadius.circular(2),
-                                    ),
-                                    child: Text(
-                                      context.tr('黑名单'),
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppColors.error,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                ],
-                                Expanded(
-                                  child: Text(
-                                    '${queueSong.artist} - ${displayAlbum(queueSong.album)}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      // 跟随「外观设置 → 第二文字颜色」，不再用
-                                      // 写死的深色主题灰。
-                                      color: blocked
-                                          ? queueColors.textHint
-                                          : (isCurrent
-                                                ? primary.withValues(alpha: 0.7)
-                                                : queueColors.textHint),
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
                                 ),
-                              ],
-                            ),
-                            trailing: isCurrent
-                                ? Icon(
-                                    Icons.volume_up,
-                                    size: 18,
-                                    color: primary,
-                                  )
-                                : IconButton(
-                                    icon: Icon(
-                                      Icons.close,
-                                      size: 18,
-                                      color: queueColors.textHint,
+                              ),
+                              title: Text(
+                                queueSong.title,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  color: blocked
+                                      // 黑名单歌曲名颜色更浅
+                                      ? queueColors.textPrimary.withValues(
+                                          alpha: 0.45,
+                                        )
+                                      : (isCurrent
+                                            ? primary
+                                            : queueColors.textPrimary),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Row(
+                                children: [
+                                  if (blocked) ...[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.error.withValues(
+                                          alpha: 0.15,
+                                        ),
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                      child: Text(
+                                        context.tr('黑名单'),
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.error,
+                                        ),
+                                      ),
                                     ),
-                                    onPressed: () {
-                                      // 不关闭弹层：就地删除并继续，
-                                      // 否则每删一首都要重新点开迷你播放栏的队列。
-                                      widget.controller.removeFromQueue(index);
-                                    },
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Expanded(
+                                    child: Text(
+                                      '${queueSong.artist} - ${displayAlbum(queueSong.album)}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        // 跟随「外观设置 → 第二文字颜色」，不再用
+                                        // 写死的深色主题灰。
+                                        color: blocked
+                                            ? queueColors.textHint
+                                            : (isCurrent
+                                                  ? primary.withValues(
+                                                      alpha: 0.7,
+                                                    )
+                                                  : queueColors.textHint),
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                            onTap: blocked
-                                ? null
-                                : () {
-                                    widget.controller.playSongAt(
-                                      index,
-                                      userInitiated: true,
-                                    );
-                                    Navigator.pop(context);
-                                  },
-                          );
-                        },
+                                ],
+                              ),
+                              trailing: isCurrent
+                                  ? Icon(
+                                      Icons.volume_up,
+                                      size: 18,
+                                      color: primary,
+                                    )
+                                  : IconButton(
+                                      icon: Icon(
+                                        Icons.close,
+                                        size: 18,
+                                        color: queueColors.textHint,
+                                      ),
+                                      onPressed: () {
+                                        // 不关闭弹层：就地删除并继续，
+                                        // 否则每删一首都要重新点开迷你播放栏的队列。
+                                        widget.controller.removeFromQueue(
+                                          index,
+                                        );
+                                      },
+                                    ),
+                              onTap: blocked
+                                  ? null
+                                  : () {
+                                      widget.controller.playSongAt(
+                                        index,
+                                        userInitiated: true,
+                                      );
+                                      Navigator.pop(context);
+                                    },
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

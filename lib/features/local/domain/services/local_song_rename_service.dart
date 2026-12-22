@@ -58,16 +58,22 @@ class LocalSongRenameService {
   /// 文件名主体的长度上限（留出扩展名与长路径的余量）。
   static const int _maxBaseNameLength = 180;
 
+  /// Windows 路径在非 Windows 机器上（测试 / 同步过来的歌单）也要按反斜杠切分。
+  static p.Context _pathContext(String path) => path.contains('\\') &&
+          !path.contains('/')
+      ? p.Context(style: p.Style.windows)
+      : p.context;
+
   /// 取文件名主体（不含目录、不含扩展名）。
   static String baseNameOf(String filePath) {
-    final name = p.basename(filePath);
+    final name = _pathContext(filePath).basename(filePath);
     final dot = name.lastIndexOf('.');
     return dot <= 0 ? name : name.substring(0, dot);
   }
 
   /// 取扩展名（含点、小写；没有扩展名返回空串）。
   static String extensionOf(String filePath) {
-    final name = p.basename(filePath);
+    final name = _pathContext(filePath).basename(filePath);
     final dot = name.lastIndexOf('.');
     if (dot <= 0 || dot == name.length - 1) return '';
     return name.substring(dot).toLowerCase();
@@ -121,8 +127,9 @@ class LocalSongRenameService {
   /// 改名后的完整路径：同目录 + 新主体 + 原扩展名。
   static String renamedPath(String filePath, String baseName) {
     final name = '${baseName.trim()}${extensionOf(filePath)}';
-    final parent = p.dirname(filePath);
-    return parent.isEmpty || parent == '.' ? name : p.join(parent, name);
+    final context = _pathContext(filePath);
+    final parent = context.dirname(filePath);
+    return parent.isEmpty || parent == '.' ? name : context.join(parent, name);
   }
 
   /// 只改磁盘上的文件名，返回更新了 id / 路径 / 封面 key 的歌曲对象。

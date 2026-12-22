@@ -7,6 +7,10 @@ import 'package:mintmusic/shared/utils/local_song_id.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  // 这些用例故意用 Windows 盘符路径；CI 在 Linux 上跑，期望值要按
+  // Windows 路径规则拼，才能和被测代码在 Windows 上的结果一致。
+  final windowsPath = p.Context(style: p.Style.windows);
+
   group('文件名工具', () {
     test('baseNameOf / extensionOf', () {
       expect(
@@ -28,7 +32,7 @@ void main() {
     test('renamedPath 保留目录与扩展名', () {
       expect(
         LocalSongRenameService.renamedPath(r'D:\Music\a.mp3', '新名字'),
-        p.join(r'D:\Music', '新名字.mp3'),
+        windowsPath.join(r'D:\Music', '新名字.mp3'),
       );
       expect(
         LocalSongRenameService.renamedPath('/music/a.weba', 'b'),
@@ -112,10 +116,16 @@ void main() {
       File(oldPath).writeAsBytesSync([7]);
       final song = songFor(oldPath);
 
-      final renamed = await LocalSongRenameService.renameFile(song, 'case name');
+      final renamed = await LocalSongRenameService.renameFile(
+        song,
+        'case name',
+      );
 
       final newPath = p.join(tempDir.path, 'case name.mp3');
-      expect(Directory(tempDir.path).listSync().whereType<File>(), hasLength(1));
+      expect(
+        Directory(tempDir.path).listSync().whereType<File>(),
+        hasLength(1),
+      );
       expect(File(newPath).existsSync(), isTrue);
       expect(renamed.filePath, newPath);
       expect(renamed.id, localSongIdForPath(newPath));

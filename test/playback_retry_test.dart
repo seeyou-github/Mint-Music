@@ -394,10 +394,7 @@ void main() {
     for (final mode in [PlayMode.listLoop, PlayMode.shuffle]) {
       test('${mode.name} 全部拉黑时预选返回 null，无参切歌保留原有提示', () async {
         await controller.setPlayMode(mode);
-        expect(
-          controller.restoreSession(queue: [a, b, c], index: 1),
-          isTrue,
-        );
+        expect(controller.restoreSession(queue: [a, b, c], index: 1), isTrue);
         controller.isSongBlocked = (_) => true;
         final before = controller.playbackState;
 
@@ -422,10 +419,7 @@ void main() {
     for (final next in [true, false]) {
       test('随机${next ? '下一首' : '上一首'}提交实际预选索引，不重新抽签', () async {
         await controller.setPlayMode(PlayMode.shuffle);
-        expect(
-          controller.restoreSession(queue: [a, b, c], index: 1),
-          isTrue,
-        );
+        expect(controller.restoreSession(queue: [a, b, c], index: 1), isTrue);
         final before = controller.playbackState;
         final target = controller.skipTargetIndex(next: next);
         expect(target, isNotNull);
@@ -528,6 +522,8 @@ void main() {
     await startA();
 
     audio.emitState(PlayerState(true, ProcessingState.buffering));
+    // 拖动 / 短暂停顿引起的 buffering 会先等 300ms 再点亮状态，避免 UI 闪转圈。
+    await Future<void>.delayed(const Duration(milliseconds: 350));
     await pumpEventQueue();
 
     expect(controller.playbackState.isPlaying, isTrue);
@@ -1068,11 +1064,9 @@ void main() {
     audio.emitState(PlayerState(true, ProcessingState.idle));
     await pumpEventQueue();
 
-    expect(
-      sources.requests.skip(before).map((request) => request.quality),
-      ['320k'],
-      reason: '应当按当前音质重新取地址',
-    );
+    expect(sources.requests.skip(before).map((request) => request.quality), [
+      '320k',
+    ], reason: '应当按当前音质重新取地址');
     expect(audio.loads.last.url, fresh.url);
     expect(audio.playing, isTrue, reason: '恢复后要接着播，而不是停住');
     expect(messages, isNotEmpty);

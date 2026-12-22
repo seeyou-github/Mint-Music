@@ -48,6 +48,68 @@ Object _wrapJson(Object value, int depth) {
   return value;
 }
 
+/// 音质冲突现在不在 PluginHost 层抛错：宿主只如实回报插件给出的档位，
+/// 由 MusicSourceManager 按用途决定（播放允许降级，下载 / 插件测试拒绝）。
+/// 这里按与宿主相同的遍历顺序算出「插件回报的第一个音质」，避免把旧的
+/// 「音质不匹配」断言继续套在新行为上。
+bool _isQualityConflict(_Case fixture) =>
+    (fixture.error ?? '').startsWith('音质不匹配：');
+
+String _firstReportedQuality(Object? response) {
+  String? reported;
+  void read(dynamic value) {
+    if (value is String) {
+      final text = value.trim();
+      final looksJson =
+          (text.startsWith('{') && text.endsWith('}')) ||
+          (text.startsWith('[') && text.endsWith(']')) ||
+          (text.startsWith('"') && text.endsWith('"'));
+      if (!looksJson) return;
+      try {
+        read(jsonDecode(text));
+      } catch (_) {}
+      return;
+    }
+    if (value is Map) {
+      for (final key in const ['quality', 'level', 'type']) {
+        final candidate = value[key];
+        if (candidate is! String && candidate is! num) continue;
+        final label = candidate.toString().trim();
+        if (label.isEmpty || (key == 'type' && !isMusicQualityType(label))) {
+          continue;
+        }
+        reported ??= label;
+      }
+      for (final key in const [
+        'url',
+        'src',
+        'playUrl',
+        'play_url',
+        'location',
+        'audioUrl',
+        'audio_url',
+        'data',
+        'body',
+        'result',
+        'response',
+      ]) {
+        read(value[key]);
+      }
+    } else if (value is List) {
+      for (final item in value) {
+        read(item);
+      }
+    }
+  }
+
+  read(response);
+  return reported ?? '';
+}
+
+String _expectedQuality(_Case fixture) => _isQualityConflict(fixture)
+    ? _firstReportedQuality(fixture.response)
+    : (fixture.reported ?? fixture.requested);
+
 List<_Case> _cases() => [
   for (final format in ['mp3', 'aac', 'ogg', 'audio/mpeg', 'flac', '128k'])
     _Case('format-only $format inherits request', {
@@ -125,18 +187,14 @@ List<_Case> _cases() => [
     'body': {'level': '128k'},
   }, error: '音质不匹配：请求 320k，插件返回 128k'),
   for (final reverse in [false, true])
-    _Case(
-      'list labels before or after URL (reverse: $reverse)',
-      {
-        'quality': '320k',
-        'data': [
-          if (reverse) {'type': '128k'},
-          {'url': _url, 'quality': '320k'},
-          if (!reverse) {'type': '128k'},
-        ],
-      },
-      error: '音质不匹配：请求 320k，插件返回 128k',
-    ),
+    _Case('list labels before or after URL (reverse: $reverse)', {
+      'quality': '320k',
+      'data': [
+        if (reverse) {'type': '128k'},
+        {'url': _url, 'quality': '320k'},
+        if (!reverse) {'type': '128k'},
+      ],
+    }, error: '音质不匹配：请求 320k，插件返回 128k'),
   _Case('encoded nested list cannot hide a conflict', {
     'quality': '320k',
     'response': _wrapJson([
@@ -428,7 +486,7 @@ void main() {
           fixture.requested,
           timeout: const Duration(seconds: 7),
         );
-        if (fixture.error != null) {
+        if (fixture.error != null && !_isQualityConflict(fixture)) {
           await expectLater(
             future,
             throwsA(
@@ -440,7 +498,7 @@ void main() {
         } else {
           final result = await future;
           expect(result.url, _url);
-          expect(result.quality, fixture.reported ?? fixture.requested);
+          expect(result.quality, _expectedQuality(fixture));
           expect(result.headers, fixture.headers);
         }
         expect(engine.calls, hasLength(1));
@@ -467,13 +525,13 @@ void main() {
         expect(result['calls'], [
           ['wy', 'musicUrl', fixture.requested],
         ]);
-        if (fixture.error != null) {
+        if (fixture.error != null && !_isQualityConflict(fixture)) {
           expect(result['error'], contains(fixture.error));
           expect(result.containsKey('url'), isFalse);
         } else {
           expect(result['error'], isNull);
           expect(result['url'], _url);
-          expect(result['quality'], fixture.reported ?? fixture.requested);
+          expect(result['quality'], _expectedQuality(fixture));
           expect(result['headers'], fixture.headers);
         }
       });

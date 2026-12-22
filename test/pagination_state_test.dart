@@ -72,6 +72,10 @@ SearchCollection _collection(int id) => SearchCollection(
 );
 
 void main() {
+  // 分类缓存是静态的（跨 notifier 实例复用），不清会串味：上一个用例学到的
+  // 接口页大小会让下一个用例的跳页换算到错误的接口页。
+  setUp(() => CategoryPlaylistsNotifier.clearCache());
+
   test('歌曲首页即有总数，末页不再额外请求', () async {
     final manager = _Manager();
     var calls = 0;
@@ -450,7 +454,7 @@ void main() {
     expect(ids.last, 119);
   });
 
-  test('发现歌单跳页遇到空页时回退到最近的有数据页', () async {
+  test('已知总数时跳到空页视为失败，不回退也不收窄分页', () async {
     final manager = _Manager();
     final pages = <int>[];
     manager.categoryPage = (page) async {
@@ -465,6 +469,7 @@ void main() {
     final notifier = CategoryPlaylistsNotifier(DiscoverRepository(manager));
     addTearDown(notifier.dispose);
     await notifier.fetchPlaylists(sortId: 'hot', tagId: '', reset: true);
+    final before = notifier.state.valueOrNull!.map((p) => p.id).toList();
     pages.clear();
 
     final effective = await notifier.goToPage(
@@ -473,12 +478,12 @@ void main() {
       sortId: 'hot',
       tagId: '',
     );
-    expect(effective, 3, reason: '停在最近的有数据页');
-    expect(pages, [5, 4, 3], reason: '往回退时只查这几页');
-    expect(notifier.state.valueOrNull!.first.id, '${2 * 30}');
-    expect(notifier.state.valueOrNull!, hasLength(30));
-    expect(notifier.total, 90, reason: '总数按实际数据收尾');
-    expect(notifier.noMore, isTrue);
+    // 接口给了总数时，空页只是这次请求失败：往回退会把 500 页错收成 90 页。
+    expect(effective, isNull);
+    expect(pages, [5]);
+    expect(notifier.state.valueOrNull!.map((p) => p.id).toList(), before);
+    expect(notifier.total, 500);
+    expect(notifier.noMore, isFalse);
   });
 
   test('发现歌单跳页失败保留原缓冲', () async {

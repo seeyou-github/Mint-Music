@@ -10,6 +10,7 @@ import 'package:mintmusic/features/discover/application/search_providers.dart';
 /// 曾经在调用 `_doWrite()` 前把 `_dirty` 清掉，导致 `while (_dirty)` 循环
 /// 一次都不执行 —— 搜索历史从来没写进数据库，重启后永远为空。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('搜索历史写入临时库并在「重启」后按时间倒序恢复', () async {
     final dir = Directory.systemTemp.createTempSync('mintmusic_search_test');
     AppPaths.debugRootOverride = dir.path;

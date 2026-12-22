@@ -14,6 +14,7 @@ import 'package:mintmusic/features/player/domain/models/song.dart';
 /// * 要通知下载页把「目录扫描结果」里的同一个路径过滤掉，否则同一首歌会
 ///   以「扫描到的文件」身份立刻重新出现（要点第二次删除才消失）。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late Directory downloadDir;
 

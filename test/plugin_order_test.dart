@@ -31,6 +31,9 @@ class _Host implements PluginHost {
   bool get isDataSource => record.isDataSource;
 
   @override
+  bool get isLxAdapter => record.type == 'lx';
+
+  @override
   PluginMetadata get pluginInfo => PluginMetadata(
     name: record.name,
     version: record.version,

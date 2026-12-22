@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mintmusic/core/l10n/app_locale.dart';
@@ -85,8 +86,21 @@ void main() {
   late Directory tmp;
 
   setUp(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
     tmp = Directory.systemTemp.createTempSync('mint_tag_auto_search');
     AppPaths.debugRootOverride = tmp.path;
+    // 页面初始化会读插件目录 / 配置目录，CI 上没有 path_provider 实现。
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory' ||
+          call.method == 'getTemporaryDirectory') {
+        return tmp.path;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     // 预热设置单例：页面 initState 会读「上次使用的音源」，这里先让它完成，
     // 避免首次初始化与假时钟缠在一起。
     await AppPreferences.getInstance();
@@ -141,11 +155,7 @@ void main() {
     });
     await tester.pumpAndSettle(const Duration(milliseconds: 200));
 
-    expect(
-      manager.keywords,
-      isEmpty,
-      reason: '默认停在「编辑信息」，不应自动搜索',
-    );
+    expect(manager.keywords, isEmpty, reason: '默认停在「编辑信息」，不应自动搜索');
 
     // 点「在线搜索」tab：切过去就应该自动搜，不用再点搜索按钮。
     // tab 切换动画结束后 listener 才会触发自动搜索，所以先 settle 再等异步。

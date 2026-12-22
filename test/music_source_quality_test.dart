@@ -6,6 +6,7 @@ import 'package:mintmusic/features/plugin/application/music_source_manager.dart'
 import 'package:mintmusic/features/plugin/data/plugin_host.dart';
 import 'package:mintmusic/features/plugin/data/plugin_service.dart';
 import 'package:mintmusic/features/plugin/domain/plugin_types.dart';
+import 'package:mintmusic/features/plugin/domain/quality_ladder.dart';
 
 const _url = 'https://audio.example/song';
 const _song = Song(
@@ -22,6 +23,21 @@ const _aliases = [
   ['high', 'hq', '320k'],
   ['super', 'lossless', 'flac'],
 ];
+
+/// 与 MusicSourceManager._effectiveQuality 一致：低于请求且不允许降级时失败；
+/// 高于请求用实际档位；无法比较的插件自造标签沿用请求档位。
+bool _isDowngrade(String requested, String reported) {
+  final wanted = musicQualityRankOf(requested);
+  final actual = musicQualityRankOf(reported);
+  return wanted > 0 && actual > 0 && actual < wanted;
+}
+
+String _effectiveQuality(String requested, String reported) {
+  if (musicQualityKey(requested) == musicQualityKey(reported)) return requested;
+  final wanted = musicQualityRankOf(requested);
+  final actual = musicQualityRankOf(reported);
+  return wanted == 0 || actual == 0 ? requested : reported;
+}
 
 class _Service implements PluginService {
   _Service(this.hosts);
@@ -127,6 +143,7 @@ void main() {
         .getMusicUrlResultCandidates(
           _song,
           quality: 'flac24bit',
+          allowMultiHost: true,
           onResolveError: errors.add,
         );
     expect(results, isEmpty);
@@ -240,7 +257,7 @@ void main() {
   }
 
   test(
-    'reject every cross-group substitution and report both qualities',
+    'reject lower cross-group substitution, accept a better actual quality',
     () async {
       for (final requested in _aliases.map((group) => group.last)) {
         for (final group in _aliases.where(
@@ -257,10 +274,17 @@ void main() {
                   quality: requested,
                   onResolveError: errors.add,
                 );
-            expect(result, isNull);
-            expect(errors.single, contains('音质不匹配'));
-            expect(errors.single, contains(requested));
-            expect(errors.single, contains(reported));
+            if (_isDowngrade(requested, reported)) {
+              expect(result, isNull);
+              expect(errors.single, contains('音质不匹配'));
+              expect(errors.single, contains(requested));
+              expect(errors.single, contains(reported));
+            } else {
+              expect(result?.url, _url);
+              expect(result?.quality, _effectiveQuality(requested, reported));
+              expect(result?.source, 'wy@mismatch');
+              expect(errors, isEmpty);
+            }
             expect(host.calls, [('wy', '1', requested)]);
           }
         }
@@ -287,14 +311,29 @@ void main() {
         quality,
       );
       for (final requested in ['128k', '320k', 'flac']) {
-        expect(
-          await manager.getMusicUrlResult(_song, quality: requested),
-          isNull,
+        final result = await manager.getMusicUrlResult(
+          _song,
+          quality: requested,
         );
+        if (_isDowngrade(requested, quality)) {
+          expect(result, isNull);
+        } else {
+          expect(result?.url, _url);
+          expect(result?.quality, _effectiveQuality(requested, quality));
+        }
       }
       host.reply = (_, _) =>
           const PluginMusicUrlResult(url: _url, quality: 'flac');
-      expect(await manager.getMusicUrlResult(_song, quality: quality), isNull);
+      final downgraded = await manager.getMusicUrlResult(
+        _song,
+        quality: quality,
+      );
+      if (_isDowngrade(quality, 'flac')) {
+        expect(downgraded, isNull);
+      } else {
+        expect(downgraded?.url, _url);
+        expect(downgraded?.quality, _effectiveQuality(quality, 'flac'));
+      }
       expect(host.calls.map((call) => call.$3), [
         quality,
         '128k',
@@ -346,6 +385,7 @@ void main() {
             _song,
             excludedUrls: {'https://audio.example/excluded'},
             pluginHosts: hosts,
+            allowMultiHost: true,
           );
       expect(results.map((result) => result.url), [
         _url,
@@ -367,9 +407,10 @@ void main() {
         ..reply = (_, _) =>
             const PluginMusicUrlResult(url: _url, quality: '128k');
       final same = _Host('same');
-      final result = await MusicSourceManager(
+      final candidates = await MusicSourceManager(
         _Service([mismatch, same]),
-      ).getMusicUrlResult(_song);
+      ).getMusicUrlResultCandidates(_song, allowMultiHost: true);
+      final result = candidates.isEmpty ? null : candidates.first;
       expect(result?.source, 'wy@same');
       expect(result?.quality, '320k');
       expect(mismatch.calls, [('wy', '1', '320k')]);

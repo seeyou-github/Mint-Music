@@ -11,6 +11,7 @@ import 'package:mintmusic/features/player/domain/models/song.dart';
 /// 只碰测试环境自己的库（`AppDatabase` 在测试里落到 SDK 缓存目录下的临时库），
 /// 用 `test_song_rename_` 前缀的 key，跑完就删。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const oldId = 'test_song_rename_old';
   const newId = 'test_song_rename_new';
   const playlistId = 'test_song_rename_playlist';
