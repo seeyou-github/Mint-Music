@@ -1119,7 +1119,7 @@ function qqCommentIdOf(musicInfo) {
 module.exports = {
   pluginInfo: {
     name: 'QQ_数据源',
-    version: '1.8.3',
+    version: '1.8.4',
     author: 'MintMusic',
     description:
       '只提供搜索（歌曲 / 专辑 / 作者 / 歌单）、歌单分类、榜单（含分类）、歌单 / 专辑 / 作者详情的 QQ音乐数据源；' +
@@ -1442,8 +1442,15 @@ module.exports = {
   /* ------------------------------------------------------------ 专辑详情 */
   getAlbumInfo: function (source, albumItem, page) {
     var raw = (albumItem && albumItem.raw) || albumItem || {};
-    var albumMid = raw.albumMID || raw.albummid || raw.mid || '';
+    var albumMid = String(raw.albumMID || raw.albummid || raw.mid || '');
     var albumId = raw.id || raw.albumid || (albumItem && albumItem.id) || 0;
+    // 从歌曲「更多」菜单进来时只有歌曲里带的专辑 id（QQ 歌曲的 albumId 是
+    // albumMID，不是数字 albumID），raw 里没有 albumMID 字段；直接当数字
+    // albumID 传过去会得到 code=104400。非纯数字的 id 当作 albumMID 用。
+    if (!albumMid && albumId && !/^\d+$/.test(String(albumId))) {
+      albumMid = String(albumId);
+      albumId = 0;
+    }
     if (!albumMid && !albumId) {
       return Promise.resolve(JSON.stringify({ musicList: [] }));
     }
@@ -1464,8 +1471,9 @@ module.exports = {
         total: total,
         albumItem: {
           id: String(albumId || albumMid),
-          title: decodeEntities(raw.title || ''),
-          coverUrl: raw.artwork || coverOfAlbumMid(albumMid),
+          // 歌曲「更多」菜单拼出来的 raw 用 name 存标题、picUrl 存封面
+          title: decodeEntities(raw.title || raw.name || ''),
+          coverUrl: raw.artwork || raw.picUrl || coverOfAlbumMid(albumMid),
           artist: decodeEntities(raw.artist || ''),
           worksNum: total,
           date: raw.date || '',
