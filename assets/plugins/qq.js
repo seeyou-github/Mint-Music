@@ -9,7 +9,9 @@
  *   · 在数据源里指定一个已安装的播放源，播放时由它解析地址。
  *
  * 接口与内置源 QQ音乐（lib/features/plugin/data/tx_music_source.dart）一致：
- *   · 搜索 / 歌单搜索走 c.y.qq.com 的老接口（无需签名）；
+ *   · 搜索（歌曲 / 专辑 / 作者）走 u.y.qq.com/cgi-bin/musicu.fcg POST 新版搜索
+ *     （DoSearchForQQMusicDesktop + 本地生成的 searchid）；歌单搜索走 c.y.qq.com
+ *     老接口；
  *   · 分类、分类歌单、歌单详情、榜单详情走 u.y.qq.com/cgi-bin/musicu.fcg；
  *   · 播放量格式：> 1 亿 → 「x.x亿」，> 1 万 → 「x.x万」，否则原样整数。
  * ---------------------------------------------------------------------------
@@ -418,23 +420,123 @@ function fetchSheetDetail(dissId, page) {
   );
 }
 
-function fetchSearch(keyword, page, limit) {
-  var url =
-    YQQ +
-    '/soso/fcgi-bin/search_for_qq_cp?' +
-    encodeQuery({
-      w: keyword,
-      format: 'json',
-      p: page,
-      n: limit,
-      catZhida: 1,
-      remoteplace: 'txt.yqq.center',
-      t: 0,
-      aggr: 1,
-      cr: 1,
-      lossless: 0
+/* ------------------------------------------------------ 搜索（新版接口） */
+
+/**
+ * 新版搜索（musicu.fcg POST）要求 searchid 参数：由 QQ 音乐前端 JS 里的
+ * 搜索 ID 算法按「当前时间 + 随机数」本地算出（纯数学，不发请求）。
+ *
+ * 老接口已失效（2026-12 实测）：
+ *   · c.y.qq.com/soso/fcgi-bin/search_for_qq_cp → HTTP 500 空响应（解码直接报
+ *     「接口返回异常」）；
+ *   · musicu.fcg 的 DoSearchForQQMusicDesktop 不带 searchid → code 2001、列表为空。
+ */
+function qqSearchMul(e, t) {
+  var a = ('' + e).split('').reverse();
+  var o = ('' + t).split('').reverse();
+  var r = [];
+  var n = a.length;
+  var i = o.length;
+  var l;
+  var s;
+  for (l = 0; l <= n + i - 1; l++) r[l] = 0;
+  for (l = 0; l < i; l++) {
+    for (s = 0; s < n; s++) {
+      r[s + l] += parseInt(a[s], 10) * parseInt(o[l], 10);
+      r[s + 1 + l] += Math.floor(r[s + l] / 10);
+      r[s + l] = r[s + l] % 10;
+    }
+  }
+  r.reverse();
+  if (r[0] === 0) r.shift();
+  return r.join('');
+}
+
+function qqSearchAdd(e, t) {
+  var a = ('' + e).split('').reverse();
+  var o = ('' + t).split('').reverse();
+  var r = a.length;
+  var n = o.length;
+  var carry = 0;
+  var len = Math.max(r, n);
+  for (var d = 0; d < len; d++) {
+    var x = d < r ? parseInt(a[d], 10) : 0;
+    var y = d < n ? parseInt(o[d], 10) : 0;
+    var sum = Math.round(x) + Math.round(y) + carry;
+    a[d] = '' + (sum % 10);
+    carry = sum >= 10 ? 1 : 0;
+  }
+  if (carry === 1) a.push('1');
+  return a.reverse().join('');
+}
+
+/** 生成 searchid：l(3)（与 QQ 音乐前端 getSearchId 算法一致）。 */
+function qqSearchId(seed) {
+  var t = qqSearchMul(seed, '18014398509481984');
+  var a = qqSearchMul(Math.round(Math.random() * 4194304), '4294967296');
+  var now = new Date();
+  var r =
+    1000 * (3600 * now.getHours() + 60 * now.getMinutes() + now.getSeconds()) +
+    now.getMilliseconds();
+  return qqSearchAdd(qqSearchAdd(t, a), r);
+}
+
+function qqRandomUin() {
+  return String(Math.floor(1000000000 + Math.random() * 9000000000));
+}
+
+/**
+ * 新版搜索：POST musicu.fcg。
+ * search_type：0=歌曲，1=歌手，2=专辑，3=歌单。
+ * 返回原始响应（结果在 req_0.data.body / req_0.data.meta）。
+ */
+function qqNewSearch(searchType, keyword, page, limit) {
+  return cerumusic
+    .request(MUSICU, {
+      method: 'POST',
+      headers: Object.assign({}, HEADERS, {
+        'Content-Type': 'application/json'
+      }),
+      body: {
+        comm: {
+          g_tk: 997034911,
+          uin: qqRandomUin(),
+          format: 'json',
+          inCharset: 'utf-8',
+          outCharset: 'utf-8',
+          notice: 0,
+          platform: 'h5',
+          needNewCode: 1,
+          ct: 23,
+          cv: 0
+        },
+        req_0: {
+          method: 'DoSearchForQQMusicDesktop',
+          module: 'music.search.SearchCgiService',
+          param: {
+            remoteplace: 'txt.mqq.all',
+            searchid: qqSearchId(3),
+            search_type: searchType,
+            query: keyword,
+            page_num: page,
+            num_per_page: limit
+          }
+        }
+      },
+      timeout: 15000
+    })
+    .then(decodeBody)
+    .then(function (resp) {
+      var node = resp && (resp.req_0 || resp.req);
+      if (node && node.code !== undefined && Number(node.code) !== 0) {
+        throw new Error('接口返回 code=' + node.code);
+      }
+      return resp;
     });
-  return getJson(url);
+}
+
+function fetchSearch(keyword, page, limit) {
+  return qqNewSearch(0, keyword, page, limit);
 }
 
 function fetchPlaylistSearch(keyword, page, limit) {
@@ -457,22 +559,7 @@ function fetchPlaylistSearch(keyword, page, limit) {
 
 /** search_type：2=专辑，1=歌手（与 musicu.fcg 的搜索类型码一致）。 */
 function fetchTypedSearch(keyword, page, limit, searchType) {
-  return musicu(
-    {
-      comm: { ct: 19, cv: 1859 },
-      req_1: {
-        method: 'DoSearchForQQMusicDesktop',
-        module: 'music.search.SearchCgiService',
-        param: {
-          num_per_page: limit,
-          page_num: page,
-          query: keyword,
-          search_type: searchType
-        }
-      }
-    },
-    ['req_1']
-  );
+  return qqNewSearch(searchType, keyword, page, limit);
 }
 
 function fetchAlbumSearch(keyword, page, limit) {
@@ -1042,7 +1129,7 @@ function qqCommentIdOf(musicInfo) {
 module.exports = {
   pluginInfo: {
     name: 'QQ_数据源',
-    version: '1.8.1',
+    version: '1.8.2',
     author: 'MintMusic',
     description:
       '只提供搜索（歌曲 / 专辑 / 作者）、歌单分类、榜单（含分类）、歌单 / 专辑 / 作者详情的 QQ音乐数据源；' +
@@ -1116,16 +1203,21 @@ module.exports = {
     var size = limit || 30;
     var currentPage = page || 1;
     return fetchSearch(keyword, currentPage, size).then(function (body) {
-      var data = body.data || {};
-      var song = data.song || {};
+      // 新版响应：req_0.data.body.song.list + req_0.data.meta.sum；
+      // 旧结构（data.song.list）保留兜底。
+      var node = (body.req_0 && body.req_0.data) || body.data || {};
+      var payload = node.body || node;
+      var song = payload.song || {};
       var list = song.list || [];
-      var total = totalOf(song.totalnum);
+      var meta = node.meta || {};
+      var total = totalOf(meta.sum);
+      if (total === null) total = totalOf(song.totalnum);
       return JSON.stringify({
         list: songsOf(list),
         page: currentPage,
         total: total,
         limit: size,
-        isEnd: isPageEnd(total, size * (currentPage - 1), list.length, size, data)
+        isEnd: isPageEnd(total, size * (currentPage - 1), list.length, size, payload)
       });
     });
   },
@@ -1181,9 +1273,13 @@ module.exports = {
       ? fetchAlbumSearch(keyword, currentPage, size)
       : fetchSingerSearch(keyword, currentPage, size);
     return fetcher.then(function (body) {
-      var data = (body.req_1 && body.req_1.data) || {};
-      var meta = data.meta || {};
-      var node = (data.body && (isAlbum ? data.body.album : data.body.singer)) || {};
+      var nodeData =
+        (body.req_0 && body.req_0.data) ||
+        (body.req_1 && body.req_1.data) ||
+        {};
+      var meta = nodeData.meta || {};
+      var payload = nodeData.body || {};
+      var node = (isAlbum ? payload.album : payload.singer) || {};
       var list = node.list || [];
       var total = totalOf(meta.sum);
       var items = [];

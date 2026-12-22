@@ -21,7 +21,12 @@ function loadPlugin(fileName, route) {
     cerumusic: {
       async request(url, options) {
         const parsed = new URL(url);
-        const request = { url: parsed, method: options.method || 'GET', form: options.form };
+        const request = {
+          url: parsed,
+          method: options.method || 'GET',
+          form: options.form,
+          body: options.body
+        };
         requests.push(request);
         const body = route(parsed, request, requests.length);
         if (body === undefined) throw new Error('夹具未覆盖: ' + url);
@@ -37,9 +42,23 @@ async function resultOf(promise) {
   return JSON.parse(await promise);
 }
 
-/** musicu.fcg 的 data 参数里按模块名找业务节点。 */
+/** musicu.fcg 的 data 参数（GET 在 query 里，新版搜索 POST 在 body 里）里按模块名找业务节点。 */
 function musicuNode(request, moduleName) {
-  const data = JSON.parse(request.url.searchParams.get('data') || '{}');
+  let data = request.body;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch (_) {
+      data = null;
+    }
+  }
+  if (!data || typeof data !== 'object') {
+    try {
+      data = JSON.parse(request.url.searchParams.get('data') || '{}');
+    } catch (_) {
+      data = {};
+    }
+  }
   for (const value of Object.values(data)) {
     if (value && value.module === moduleName) return value;
   }
@@ -324,15 +343,20 @@ test('QQ：专辑详情 raw 无 albumMID 时也能用 id 兜底，空专辑返�
 });
 
 test('QQ：搜索歌曲 / 歌单搜索输出 totalnum / display_num', async () => {
-  const { plugin, requests } = loadPlugin('数据源-QQ.js', (url) => {
-    if (url.pathname.includes('search_for_qq_cp')) {
-      const page = Number(url.searchParams.get('p'));
+  const { plugin, requests } = loadPlugin('数据源-QQ.js', (url, request) => {
+    const node = musicuNode(request, 'music.search.SearchCgiService');
+    if (node) {
+      const page = Number(node.param.page_num);
       return {
-        data: {
-          song: {
-            list: range(30, (page - 1) * 30 + 1, qqSong),
-            totalnum: 600,
-            curnum: 30
+        req_0: {
+          code: 0,
+          data: {
+            meta: { sum: 600, perpage: 30, curpage: page },
+            body: {
+              song: {
+                list: range(30, (page - 1) * 30 + 1, qqSong)
+              }
+            }
           }
         }
       };
@@ -352,7 +376,14 @@ test('QQ：搜索歌曲 / 歌单搜索输出 totalnum / display_num', async () =
   const first = await resultOf(plugin.search('tx', '周杰伦', 1, 30));
   assert.equal(first.total, 600);
   assert.equal(first.isEnd, false);
-  assert.equal(requests[0].url.searchParams.get('p'), '1');
+  assert.equal(
+    musicuNode(requests[0], 'music.search.SearchCgiService').param.page_num,
+    1
+  );
+  assert.ok(
+    musicuNode(requests[0], 'music.search.SearchCgiService').param.searchid,
+    '新版搜索必须带 searchid'
+  );
 
   const last = await resultOf(plugin.search('tx', '周杰伦', 20, 30));
   assert.equal(last.isEnd, true, '570 + 30 >= 600');
