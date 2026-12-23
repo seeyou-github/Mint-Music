@@ -15,7 +15,10 @@ import '../services/cover_image_key.dart';
 ///   [CoverLoadScheduler]）；
 /// * 分页窗口内的页通过 `CoverDecodedRetainer` 常驻整页解码像素：即使 widget
 ///   被回收、ImageCache 的全局 LRU 把缓存项挤掉，滚回来时 `loadImage` 直接返回
-///   原来那个 completer，不重新解码。
+///   原来那个 completer，不重新解码；
+/// * 每张图带一个 [CoverWaitToken]：使用这个 Provider 的组件销毁 / 换图时调用
+///   [cancelWait]，所在页离开窗口时由 retainer 取消等待，被队列挤掉后不会在
+///   后台无限重试。
 class CoverImageProvider extends ImageProvider<CoverImageProvider> {
   CoverImageProvider(String url, {required this.decodeSide, this.scope})
     : url = CoverArtCache.normalizeUrl(url) {
@@ -27,6 +30,11 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
 
   /// 封面所属页（只用于登记页台账 / 常驻解码像素，不参与 ==）。
   final CoverScopeInfo? scope;
+
+  final CoverWaitToken _waitToken = CoverWaitToken();
+
+  /// 组件销毁 / 换图时调用：取消还在排队或等重试的加载。
+  void cancelWait() => _waitToken.cancel();
 
   static bool _evictorInstalled = false;
 
@@ -55,22 +63,41 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
     final retained = cache.lookupRetained(imageKey);
     if (retained != null) return retained;
 
+    // 分页窗口内的页会整页常驻解码像素：滚出视口时不能取消加载，
+    // 只有整页离开窗口（retainer 释放）才取消。
+    final keptByPage = key.scope?.paginated ?? false;
     final completer = MultiFrameImageStreamCompleter(
-      codec: _loadAsync(key, decode),
+      codec: _loadAsync(key, decode, key._waitToken),
       scale: 1.0,
       debugLabel: key.url,
     );
-    cache.retainDecoded(scope: key.scope, key: imageKey, completer: completer);
+    completer.addEphemeralErrorListener((Object error, StackTrace? stackTrace) {
+      // 失败 / 被取消的条目不要留在 ImageCache 里：组件重建时重新发起加载。
+      scheduleMicrotask(() {
+        PaintingBinding.instance.imageCache.evict(this, includeLive: false);
+      });
+    });
+    cache.retainDecoded(
+      scope: key.scope,
+      key: imageKey,
+      completer: completer,
+      onRelease: keptByPage ? key._waitToken.cancel : null,
+    );
     return completer;
   }
 
   Future<ui.Codec> _loadAsync(
     CoverImageProvider key,
     ImageDecoderCallback decode,
+    CoverWaitToken token,
   ) async {
     final imageKey = CoverImageKey(key.url, key.decodeSide);
     try {
-      final art = await CoverArtCache.instance.obtain(key.url, scope: key.scope);
+      final art = await CoverArtCache.instance.obtain(
+        key.url,
+        scope: key.scope,
+        cancel: token,
+      );
       final buffer = await ui.ImmutableBuffer.fromUint8List(art.encoded);
       final side = key.decodeSide;
       return await decode(
@@ -82,7 +109,7 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
         },
       );
     } catch (_) {
-      // 解码失败：不要继续常驻这个可能不完整的 completer。
+      // 解码失败 / 等待被取消：不要继续常驻这个可能不完整的 completer。
       CoverArtCache.instance.releaseRetained(imageKey);
       rethrow;
     }

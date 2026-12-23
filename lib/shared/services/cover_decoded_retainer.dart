@@ -18,9 +18,15 @@ class CoverDecodedRetainer {
   Iterable<CoverImageKey> get keys => _entries.keys;
 
   /// 把已创建的 completer 常驻住（同一 key 重复 retain 只保留第一次）。
-  void retain(CoverImageKey key, ImageStreamCompleter completer) {
+  ///
+  /// [onRelease] 在整页离开窗口 / 被释放时成对调用（用来取消还没完成的加载）。
+  void retain(
+    CoverImageKey key,
+    ImageStreamCompleter completer, {
+    void Function()? onRelease,
+  }) {
     if (_entries.containsKey(key)) return;
-    _entries[key] = _RetainedDecoded(completer);
+    _entries[key] = _RetainedDecoded(completer, onRelease);
   }
 
   /// 取回常驻的 completer；没有常驻时返回 null（调用方需要重新解码）。
@@ -28,7 +34,9 @@ class CoverDecodedRetainer {
 
   void releaseKey(CoverImageKey key) {
     final entry = _entries.remove(key);
-    entry?.handle.dispose();
+    if (entry == null) return;
+    entry.handle.dispose();
+    entry.onRelease?.call();
   }
 
   void release(Iterable<CoverImageKey> keys) {
@@ -38,16 +46,19 @@ class CoverDecodedRetainer {
   }
 
   void clear() {
-    for (final entry in _entries.values) {
+    for (final entry in _entries.values.toList()) {
       entry.handle.dispose();
+      entry.onRelease?.call();
     }
     _entries.clear();
   }
 }
 
 class _RetainedDecoded {
-  _RetainedDecoded(this.completer) : handle = completer.keepAlive();
+  _RetainedDecoded(this.completer, this.onRelease)
+    : handle = completer.keepAlive();
 
   final ImageStreamCompleter completer;
   final ImageStreamCompleterHandle handle;
+  final void Function()? onRelease;
 }

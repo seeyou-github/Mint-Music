@@ -39,15 +39,22 @@ class CoverPageScope extends InheritedWidget {
       paginated != oldWidget.paginated;
 }
 
-/// 解码边长 = 卡片宽 × dpr，夹在 [minSide, 300]。
+/// 展示型大图（歌单 / 专辑详情头图、没有显式宽度的封面）默认上限。
+const int kCoverDisplayMaxSide = 512;
+
+/// 滚动网格里的卡片封面上限：数量多、面积小，没必要解得更大。
+const int kCoverCardMaxSide = 300;
+
+/// 解码边长 = 卡片宽 × dpr，夹在 [minSide, maxSide]。
 ///
-/// 5 列桌面卡片（~316 逻辑像素）在 dpr=1 下取 300；44px 歌曲列表封面按 dpr
+/// 默认上限 [kCoverDisplayMaxSide]（512，给展示型大图用）；滚动网格卡片由
+/// 调用方显式传 `maxSide: kCoverCardMaxSide`（300）。44px 歌曲列表封面按 dpr
 /// 取 64 / 88 / 132。
 int coverDecodeSideFor(
   double cardWidth,
   double devicePixelRatio, {
   int minSide = 64,
-  int maxSide = 300,
+  int maxSide = kCoverDisplayMaxSide,
 }) {
   final dpr =
       devicePixelRatio.isFinite && devicePixelRatio > 0 ? devicePixelRatio : 1.0;
@@ -59,7 +66,7 @@ int coverDecodeSide(
   BuildContext context,
   double cardWidth, {
   int minSide = 64,
-  int maxSide = 300,
+  int maxSide = kCoverDisplayMaxSide,
 }) {
   final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
   return coverDecodeSideFor(cardWidth, dpr, minSide: minSide, maxSide: maxSide);

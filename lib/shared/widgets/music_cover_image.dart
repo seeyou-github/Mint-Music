@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../services/cover_art_cache.dart';
 import '../services/cover_cache_service.dart';
 import '../services/cover_fetcher.dart';
+import '../services/cover_image_key.dart';
 import '../../features/local/data/local_metadata_reader.dart';
 import 'cover_image_provider.dart';
 import 'cover_page_scope.dart';
@@ -115,10 +116,46 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
   /// 上一次取图时的全局封面版本号（见 [_MusicCoverImageState.refresh]）。
   int _seenRevision = _MusicCoverImageState._revision;
 
+  /// 当前图片使用的 Provider（跨 rebuild 复用）：销毁 / 换图时取消等待。
+  CoverImageProvider? _provider;
+
   @override
   void initState() {
     super.initState();
     _prepare();
+  }
+
+  @override
+  void dispose() {
+    _cancelProviderWait();
+    super.dispose();
+  }
+
+  /// 取消当前等待（分页页由页台账统一管理，离开窗口时才取消）。
+  void _cancelProviderWait() {
+    final provider = _provider;
+    if (provider != null && !(provider.scope?.paginated ?? false)) {
+      provider.cancelWait();
+    }
+    _provider = null;
+  }
+
+  CoverImageProvider _providerFor(
+    String key,
+    int side,
+    CoverScopeInfo? scope,
+  ) {
+    final existing = _provider;
+    if (existing != null &&
+        existing.decodeSide == side &&
+        existing.scope == scope &&
+        existing.url == CoverArtCache.normalizeUrl(key)) {
+      return existing;
+    }
+    _cancelProviderWait();
+    final created = CoverImageProvider(key, decodeSide: side, scope: scope);
+    _provider = created;
+    return created;
   }
 
   @override
@@ -138,6 +175,7 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
   }
 
   void _prepare() {
+    _cancelProviderWait();
     _seenRevision = _MusicCoverImageState._revision;
     _notifiedFailedKey = null;
     _notifiedLoadedKey = null;
@@ -207,6 +245,8 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
     }
     if (!mounted || widget.songId != songId) return;
     setState(() => _localLoading = false);
+    // 和网络封面走 errorBuilder 时一样，通知调用方「确实取不到封面」。
+    _notifyFailed(key);
   }
 
   void _notifyLoaded(String key) {
@@ -254,7 +294,7 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
     final scope = CoverPageScope.maybeOf(context)?.info;
 
     final image = Image(
-      image: CoverImageProvider(key, decodeSide: side, scope: scope),
+      image: _providerFor(key, side, scope),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
@@ -271,6 +311,14 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
         return widget.placeholder ?? _buildPlaceholder();
       },
       errorBuilder: (context, error, stackTrace) {
+        if (error is CoverLoadCancelled) {
+          // 等待被取消（卡片刚被回收又滚回来 / 所在页重排）：不是加载失败，
+          // 下一帧重建让 Image 重新发起请求即可。
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() {});
+          });
+          return widget.placeholder ?? _buildPlaceholder();
+        }
         _notifyFailed(key);
         return widget.errorWidget ?? widget.placeholder ?? _buildPlaceholder();
       },

@@ -15,7 +15,11 @@ import 'cover_art_cache.dart';
 class CoverCacheService {
   static final CoverCacheService _instance = CoverCacheService._();
   factory CoverCacheService() => _instance;
-  CoverCacheService._();
+  CoverCacheService._() {
+    // 本地封面在内存 LRU 里被淘汰后，CoverArtCache 靠这个兜底加载器
+    // 从磁盘缓存 / MediaStore 重新取回来（取不到的交给调用方走原有流程）。
+    CoverArtCache.localLoader ??= (songId) => getArtwork(songId);
+  }
 
   final OnAudioQuery _audioQuery = OnAudioQuery();
 

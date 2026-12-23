@@ -1758,8 +1758,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       spacing * (crossAxisCount - 1)) /
                   crossAxisCount
             : 0.0;
-        // 解码边长按 卡片宽 × dpr 取值，上限 300。
-        final decodeSide = coverDecodeSide(context, cellWidth);
+        // 滚动网格卡片：按 卡片宽 × dpr 取值，上限 300（大图才用 512）。
+        final decodeSide = coverDecodeSide(
+          context,
+          cellWidth,
+          maxSide: kCoverCardMaxSide,
+        );
         return CoverPageScope(
           owner: owner,
           page: pager.page,
@@ -1865,8 +1869,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       spacing * (crossAxisCount - 1)) /
                   crossAxisCount
             : 0.0;
-        // 解码边长按 卡片宽 × dpr 取值，上限 300。
-        final decodeSide = coverDecodeSide(context, cellWidth);
+        // 滚动网格卡片：按 卡片宽 × dpr 取值，上限 300（大图才用 512）。
+        final decodeSide = coverDecodeSide(
+          context,
+          cellWidth,
+          maxSide: kCoverCardMaxSide,
+        );
         return CoverPageScope(
           owner: _coverScopePlaylists,
           page: _playlistPager.page,

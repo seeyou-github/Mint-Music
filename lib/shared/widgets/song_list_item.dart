@@ -14,6 +14,7 @@ import '../../features/settings/application/settings_providers.dart';
 import '../../shared/services/app_image_cache.dart';
 import '../../shared/services/cover_art_cache.dart';
 import '../../shared/services/cover_fetcher.dart';
+import '../../shared/services/cover_image_key.dart';
 import 'cover_image_provider.dart';
 import 'cover_page_scope.dart';
 import '../../features/plugin/application/music_source_manager.dart';
@@ -881,6 +882,13 @@ class _SongCoverState extends State<_SongCover> {
   Timer? _waitTimer;
   Completer<void>? _waitCompleter;
 
+  /// 正在等 [CoverArtCache.obtain] 的取消句柄：行被销毁 / 换歌时取消等待，
+  /// 被下载队列挤掉后不在后台空转重试。
+  CoverWaitToken? _obtainToken;
+
+  /// 当前图片使用的 Provider（跨 rebuild 复用）：销毁 / 换歌时取消等待。
+  CoverImageProvider? _provider;
+
   @override
   void initState() {
     super.initState();
@@ -901,6 +909,7 @@ class _SongCoverState extends State<_SongCover> {
       _picRequested = false;
       // 换了一首歌（含切换分页）：立刻停掉上一首还在等待的重试，重新开始加载。
       _cancelWait();
+      _cancelProviderWait();
       _startLoad(widget.initialUrl);
     }
   }
@@ -912,7 +921,35 @@ class _SongCoverState extends State<_SongCover> {
     // 加载，不受影响。
     _loadSeq++;
     _cancelWait();
+    _cancelProviderWait();
     super.dispose();
+  }
+
+  void _cancelProviderWait() {
+    _provider?.cancelWait();
+    _provider = null;
+  }
+
+  CoverImageProvider _providerFor(
+    String url,
+    int decodeSide,
+    CoverScopeInfo? scope,
+  ) {
+    final existing = _provider;
+    if (existing != null &&
+        existing.decodeSide == decodeSide &&
+        existing.scope == scope &&
+        existing.url == CoverArtCache.normalizeUrl(url)) {
+      return existing;
+    }
+    _cancelProviderWait();
+    final created = CoverImageProvider(
+      url,
+      decodeSide: decodeSide,
+      scope: scope,
+    );
+    _provider = created;
+    return created;
   }
 
   bool _isCurrent(int seq) => mounted && seq == _loadSeq;
@@ -937,6 +974,8 @@ class _SongCoverState extends State<_SongCover> {
     final pending = _waitCompleter;
     _waitCompleter = null;
     if (pending != null && !pending.isCompleted) pending.complete();
+    _obtainToken?.cancel();
+    _obtainToken = null;
   }
 
   /// 先试歌曲自带封面，失败后再向音源要兜底地址；整轮都失败时隔
@@ -998,6 +1037,8 @@ class _SongCoverState extends State<_SongCover> {
   }
 
   Future<bool> _fetch(String url, int attempt) async {
+    final token = CoverWaitToken();
+    _obtainToken = token;
     try {
       if (attempt > 0) {
         // 上一次可能卡在同一个下载上 / 磁盘缓存里是坏文件：删掉重新来。
@@ -1005,12 +1046,17 @@ class _SongCoverState extends State<_SongCover> {
       }
       // 统一走全 App 共用缓存 + 5 worker / 队列 20 的下载池；先查内存/磁盘。
       final art = await CoverArtCache.instance
-          .obtain(url, force: attempt > 0)
+          .obtain(url, force: attempt > 0, cancel: token)
           .timeout(_downloadTimeout);
       return art.encoded.length >= 100;
+    } on CoverLoadCancelled {
+      // 行已销毁 / 换歌：静默结束。
+      return false;
     } catch (e) {
       debugPrint('[SongListItem] 封面加载失败: $url - $e');
       return false;
+    } finally {
+      if (identical(_obtainToken, token)) _obtainToken = null;
     }
   }
 
@@ -1049,11 +1095,7 @@ class _SongCoverState extends State<_SongCover> {
         child: !ready
             ? _buildPlaceholder()
             : Image(
-                image: CoverImageProvider(
-                  url,
-                  decodeSide: decodeSide,
-                  scope: scope,
-                ),
+                image: _providerFor(url, decodeSide, scope),
                 width: 44,
                 height: 44,
                 fit: BoxFit.cover,
@@ -1065,6 +1107,7 @@ class _SongCoverState extends State<_SongCover> {
                   return _buildPlaceholder();
                 },
                 errorBuilder: (context, error, stackTrace) {
+                  if (error is CoverLoadCancelled) return _buildPlaceholder();
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (mounted) _handleDecodeError(url);
                   });

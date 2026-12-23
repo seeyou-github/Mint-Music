@@ -86,11 +86,23 @@ class CoverFetcher {
   }
 
   /// 从多个候选地址里取封面。
+  static Future<Uint8List?> fetchAny(Iterable<String?> rawUrls) =>
+      _fetchAny(rawUrls);
+
+  /// 页面展示封面用：和 [fetch] 一样，但响应体是一行图片地址时直接跟随
+  /// （酷我 `artistpicserver.kuwo.cn/pic.web` 这类接口），同一地址只请求一次。
+  static Future<Uint8List?> fetchCover(String rawUrl) =>
+      _fetchAny(<String?>[rawUrl], followText: true);
+
+  /// 从多个候选地址里取封面。
   ///
   /// 顺序很重要：先把**所有**候选地址的本地缓存查一遍，只要有一张已经缓存
   /// 就直接使用（列表里显示过的封面不会再走网络）；全部都没缓存时才依次
   /// 下载，每个地址最多等待 [timeout]。
-  static Future<Uint8List?> fetchAny(Iterable<String?> rawUrls) async {
+  static Future<Uint8List?> _fetchAny(
+    Iterable<String?> rawUrls, {
+    bool followText = false,
+  }) async {
     final candidates = <String>[];
     for (final rawUrl in rawUrls) {
       if (rawUrl == null || rawUrl.isEmpty) continue;
@@ -111,7 +123,7 @@ class CoverFetcher {
 
     // 2) 本地没有，再下载
     for (final candidate in candidates) {
-      final bytes = await _download(candidate);
+      final bytes = await _download(candidate, followText: followText);
       if (bytes != null) return bytes;
     }
 
@@ -256,29 +268,11 @@ class CoverFetcher {
     return text;
   }
 
-  /// 取「响应体是一行图片地址」的封面：按文本里的地址再下载一次。
-  ///
-  /// 普通图片接口不适用；调用方在 [fetch] 返回 null 后再试这一条。
-  static Future<Uint8List?> fetchFollowingTextUrl(String url) async {
-    final needsReferer = url.contains('music.126.net');
-    final dio = needsReferer ? _refererDio : _plainDio;
-    try {
-      final response = await dio
-          .get<List<int>>(url, options: Options(responseType: ResponseType.bytes))
-          .timeout(const Duration(seconds: 10));
-      final data = response.data;
-      if (data == null || data.isEmpty) return null;
-      final inner = extractImageUrlFromBody(Uint8List.fromList(data));
-      if (inner == null) return null;
-      debugPrint('[CoverFetcher] 响应是文本地址，改用 $inner');
-      return await fetch(inner);
-    } catch (e) {
-      debugPrint('[CoverFetcher] 文本地址跟随失败 ($url): $e');
-      return null;
-    }
-  }
-
-  static Future<Uint8List?> _download(String url) async {
+  /// 下载封面；[followText] 为 true 时，响应体是一行图片地址就按该地址再取一次。
+  static Future<Uint8List?> _download(
+    String url, {
+    bool followText = false,
+  }) async {
     final needsReferer = url.contains('music.126.net');
     final list = needsReferer
         ? <Dio>[_refererDio, _plainDio, _userAgentDio]
@@ -300,9 +294,16 @@ class CoverFetcher {
             )
             .timeout(remaining);
         final data = response.data;
-        if (data != null && data.length >= _minBytes) {
+        if (data != null && data.isNotEmpty) {
           final bytes = Uint8List.fromList(data);
-          if (_looksLikeImage(bytes)) return bytes;
+          if (data.length >= _minBytes && _looksLikeImage(bytes)) return bytes;
+          if (followText) {
+            final inner = extractImageUrlFromBody(bytes);
+            if (inner != null) {
+              debugPrint('[CoverFetcher] 响应是文本地址，改用 $inner');
+              return await fetch(inner);
+            }
+          }
         }
         debugPrint('[CoverFetcher] 响应不是图片 ($url, ${data?.length ?? 0} bytes)');
       } on TimeoutException {

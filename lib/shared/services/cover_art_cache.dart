@@ -25,18 +25,64 @@ class CoverLoadFailed implements Exception {
 typedef CoverUrlLoader = Future<Uint8List?> Function(String url);
 typedef CoverDecodedEvictor = void Function(CoverImageKey key);
 
+/// 封面等待被取消（卡片已销毁 / 所在页离开窗口）。
+///
+/// 不是加载失败：调用方静默放弃即可，不要记成坏地址。
+class CoverLoadCancelled implements Exception {
+  const CoverLoadCancelled();
+
+  @override
+  String toString() => 'CoverLoadCancelled';
+}
+
+/// 一次封面等待的取消句柄。
+///
+/// 组件销毁或所在页离开窗口时调用 [cancel]：还在等队列、等重试的请求会
+/// 立刻带着 [CoverLoadCancelled] 结束，不再在后台反复重新排队。
+class CoverWaitToken {
+  bool _cancelled = false;
+  final Set<void Function()> _callbacks = <void Function()>{};
+
+  bool get isCancelled => _cancelled;
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    final callbacks = _callbacks.toList();
+    _callbacks.clear();
+    for (final callback in callbacks) {
+      callback();
+    }
+  }
+
+  void addListener(void Function() callback) {
+    if (_cancelled) {
+      callback();
+      return;
+    }
+    _callbacks.add(callback);
+  }
+
+  void removeListener(void Function() callback) {
+    _callbacks.remove(callback);
+  }
+}
+
 /// 统一的封面内存缓存（全 App 共用一份）。
 ///
 /// * 长期常驻的是**压缩编码字节**（LRU，上限 [budgetBytes]，只按压缩字节计费）；
 /// * 被淘汰的对象放进 `_gone` 弱引用表：还有视图/在途请求持有时可以原样复活，
 ///   没有强引用时由 GC 回收；
-/// * 按「页」管理解码像素：登记每页用到的 `(url, decodeSide)`，窗口最多保留
-///   [maxRetainedPages] 页；窗口内的分页页整页常驻（见 [CoverDecodedRetainer]），
-///   窗口外的页 evict 解码图（压缩字节仍在 LRU 里，滚回来直接重解码）。
+/// * 按「页」管理解码像素：登记每页用到的 `(url, decodeSide)`，每个页面
+///   （owner）最多保留 [maxRetainedPages] 页，所有页面合计最多
+///   [maxTotalRetainedPages] 页；窗口内的分页页整页常驻（见
+///   [CoverDecodedRetainer]），窗口外的页 evict 解码图（压缩字节仍在 LRU 里，
+///   滚回来直接重解码）。
 class CoverArtCache {
   CoverArtCache({
     this.budgetBytes = defaultBudgetBytes,
     this.maxRetainedPages = defaultMaxRetainedPages,
+    this.maxTotalRetainedPages = defaultMaxTotalRetainedPages,
     CoverLoadScheduler? scheduler,
     CoverUrlLoader? urlLoader,
     CoverDecodedEvictor? evictDecoded,
@@ -45,6 +91,7 @@ class CoverArtCache {
     this.maxFailedEntries = 128,
   }) : assert(budgetBytes > 0),
        assert(maxRetainedPages > 0),
+       assert(maxTotalRetainedPages >= maxRetainedPages),
        scheduler = scheduler ?? CoverLoadScheduler(),
        _urlLoader = urlLoader,
        _evictDecoded = evictDecoded,
@@ -52,6 +99,7 @@ class CoverArtCache {
 
   static const int defaultBudgetBytes = 50 << 20;
   static const int defaultMaxRetainedPages = 3;
+  static const int defaultMaxTotalRetainedPages = 9;
 
   /// 单张封面允许的最小字节数（更小的基本是错误页 / 空响应）。
   static const int minBytes = 100;
@@ -59,14 +107,21 @@ class CoverArtCache {
   /// 由 `CoverImageProvider` 安装：把某张解码图从 Flutter ImageCache 里摘掉。
   static CoverDecodedEvictor? decodedEvictor;
 
+  /// `local:<songId>` 字节的兜底加载器（由 `CoverCacheService` 安装）：
+  /// 内存 LRU 淘汰后还能从磁盘缓存 / MediaStore 重新取回来。
+  static Future<Uint8List?> Function(String songId)? localLoader;
+
   /// 全 App 共用的实例。
   static CoverArtCache instance = CoverArtCache();
 
   /// 压缩字节总预算（只累加压缩字节，不含解码像素）。
   final int budgetBytes;
 
-  /// 解码像素最多保留多少页（默认当前页 / 上一页 / 下一页）。
+  /// 每个页面（owner）保留多少页（默认当前页 / 上一页 / 下一页）。
   final int maxRetainedPages;
+
+  /// 所有页面合计最多保留多少页（多个页面同时存活时的全局兜底）。
+  final int maxTotalRetainedPages;
 
   final CoverLoadScheduler scheduler;
   final Duration failedTtl;
@@ -135,41 +190,105 @@ class CoverArtCache {
 
   static bool isLocalKey(String key) => key.startsWith('local:');
 
+  static final RegExp _windowsDrivePath = RegExp(r'^[A-Za-z]:[\\/]');
+
+  /// 本地文件路径：POSIX 绝对路径、UNC、file:// 以及 Windows 盘符路径（`C:\...`）。
   static bool isLocalPath(String path) =>
       path.startsWith('/') ||
       path.startsWith('\\\\') ||
-      path.startsWith('file://');
+      path.startsWith('file://') ||
+      _windowsDrivePath.hasMatch(path);
 
   // ------------------------------------------------------------------ 取字节
 
   /// 取封面压缩字节：LRU → gone 复活 → 在途合并 → 入 scheduler 队加载。
+  ///
+  /// [cancel] 取消后立即以 [CoverLoadCancelled] 结束（包括正在等队列 / 等重试
+  /// 的场景），不再占用下载池名额。
   Future<CoverArtwork> obtain(
     String url, {
     CoverScopeInfo? scope,
     bool force = false,
+    CoverWaitToken? cancel,
   }) async {
     final key = normalizeUrl(url);
     if (key.isEmpty) throw CoverLoadFailed(key, 'empty url');
+    if (cancel?.isCancelled ?? false) throw const CoverLoadCancelled();
     if (force) {
       _failed.remove(key);
       _busy.remove(key);
     }
     while (true) {
+      if (cancel?.isCancelled ?? false) throw const CoverLoadCancelled();
       final existing = _peekLive(key);
       if (existing != null) return existing;
       if (_isRecentlyFailed(key)) throw CoverLoadFailed(key, 'recently failed');
-      var busy = _busy[key];
-      if (busy == null) {
-        busy = _loadOnce(key);
-        _busy[key] = busy;
-      }
+      final busy = _busy[key] ?? _startLoad(key);
       try {
-        return await busy;
+        return await _raceCancel(busy, cancel);
       } on CoverLoadDropped {
-        // 队列满被挤掉：等一会儿重新排队（还在显示的卡片迟早会拿到）。
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        // 队列满被挤掉：等一会儿重新排队（还在显示的卡片迟早会拿到）；
+        // 等待者已经取消的话这里直接结束，不在后台空转。
+        await _waitBeforeRetry(cancel);
       }
     }
+  }
+
+  /// 登记一次同 URL 合并的在途加载；结束时只删自己登记的条目
+  /// （强制刷新会先移除旧条目再登记新条目，旧任务不能把新条目删掉）。
+  Future<CoverArtwork> _startLoad(String key) {
+    late final Future<CoverArtwork> future;
+    future = _loadOnce(key).whenComplete(() {
+      if (identical(_busy[key], future)) _busy.remove(key);
+    });
+    _busy[key] = future;
+    return future;
+  }
+
+  /// 等待 [future]，期间 [cancel] 被取消就立刻带着 [CoverLoadCancelled] 返回。
+  Future<T> _raceCancel<T>(Future<T> future, CoverWaitToken? cancel) {
+    if (cancel == null) return future;
+    if (cancel.isCancelled) return Future<T>.error(const CoverLoadCancelled());
+    final completer = Completer<T>();
+    void onCancel() {
+      if (!completer.isCompleted) {
+        completer.completeError(const CoverLoadCancelled());
+      }
+    }
+
+    cancel.addListener(onCancel);
+    future.then(
+      (value) {
+        cancel.removeListener(onCancel);
+        if (!completer.isCompleted) completer.complete(value);
+      },
+      onError: (Object e, StackTrace st) {
+        cancel.removeListener(onCancel);
+        if (!completer.isCompleted) completer.completeError(e, st);
+      },
+    );
+    return completer.future;
+  }
+
+  /// 被挤掉后等一会儿再重新排队；等待者可取消。
+  Future<void> _waitBeforeRetry(CoverWaitToken? cancel) async {
+    const delay = Duration(milliseconds: 120);
+    if (cancel == null) {
+      await Future<void>.delayed(delay);
+      return;
+    }
+    if (cancel.isCancelled) throw const CoverLoadCancelled();
+    final done = Completer<void>();
+    void wake() {
+      if (!done.isCompleted) done.complete();
+    }
+
+    cancel.addListener(wake);
+    final timer = Timer(delay, wake);
+    await done.future;
+    timer.cancel();
+    cancel.removeListener(wake);
+    if (cancel.isCancelled) throw const CoverLoadCancelled();
   }
 
   /// 直接写入压缩字节（本地封面 / 已拿到的字节）。
@@ -233,8 +352,6 @@ class CoverArtCache {
     } catch (e) {
       _recordFailure(key);
       rethrow;
-    } finally {
-      _busy.remove(key);
     }
   }
 
@@ -244,7 +361,19 @@ class CoverArtCache {
   }
 
   static Future<Uint8List?> _defaultUrlLoader(String url) async {
-    if (isLocalKey(url)) return null; // local: 由 CoverCacheService 预填
+    if (isLocalKey(url)) {
+      // 正常由 CoverCacheService 预填；万一被 LRU 淘汰，用它安装的兜底加载器
+      // 从磁盘缓存 / MediaStore 重新取回来，避免封面变成加载失败。
+      final loader = localLoader;
+      if (loader == null) return null;
+      try {
+        final bytes = await loader(url.substring(6));
+        return (bytes == null || bytes.isEmpty) ? null : bytes;
+      } catch (e) {
+        debugPrint('[CoverArtCache] 本地封面兜底读取失败: $url - $e');
+        return null;
+      }
+    }
     if (isLocalPath(url)) {
       try {
         var path = url;
@@ -262,9 +391,8 @@ class CoverArtCache {
     final cached = await AppImageCache.read(url);
     if (cached != null && cached.length >= minBytes) return cached;
 
-    var bytes = await CoverFetcher.fetch(url);
-    // 有些封面接口返回的不是图片，而是一行纯文本的图片地址。
-    bytes ??= await CoverFetcher.fetchFollowingTextUrl(url);
+    // 单次请求取图：响应是图片直接用，是一行图片地址就跟随（不再重复下载一遍）。
+    final bytes = await CoverFetcher.fetchCover(url);
     if (bytes == null || bytes.length < minBytes) return null;
     unawaited(AppImageCache.write(url, bytes));
     return bytes;
@@ -339,8 +467,9 @@ class CoverArtCache {
 
   static String _scopeId(String owner, int page) => '$owner#$page';
 
-  /// 切换分页时调用：只保留 `{page-1, page, page+1}`（全局最多
-  /// [maxRetainedPages] 页），其余页立刻释放解码像素。
+  /// 切换分页时调用：只保留 `{page-1, page, page+1}`（每个页面最多
+/// [maxRetainedPages] 页），其余页立刻释放解码像素。其它页面（owner）的
+/// 窗口不受影响，只有超过全局上限 [maxTotalRetainedPages] 时才释放最旧的页。
   void setPageWindow(String owner, int page, {bool paginated = true}) {
     final desired = <int>[if (page - 1 >= 0) page - 1, page, page + 1];
 
@@ -395,10 +524,13 @@ class CoverArtCache {
   }
 
   /// 解码出了新图：记录边（供 invalidate 用）；分页窗口内的页常驻整页解码像素。
+  ///
+  /// [onRelease] 在整页离开窗口 / 被释放时调用（用来取消还没完成的加载）。
   void retainDecoded({
     required CoverScopeInfo? scope,
     required CoverImageKey key,
     required ImageStreamCompleter completer,
+    void Function()? onRelease,
   }) {
     final sides = _decodedSides.putIfAbsent(key.url, () => <int>{});
     sides.add(key.decodeSide);
@@ -410,7 +542,7 @@ class CoverArtCache {
     registerKey(scope, key);
     final ledger = _pageScopes[scope.id];
     if (ledger != null && ledger.paginated) {
-      _retainer.retain(key, completer);
+      _retainer.retain(key, completer, onRelease: onRelease);
     }
   }
 
@@ -419,18 +551,38 @@ class CoverArtCache {
 
   void releaseRetained(CoverImageKey key) => _retainer.releaseKey(key);
 
+  /// 先按页面（owner）各自限 [maxRetainedPages] 页，再用总上限
+  /// [maxTotalRetainedPages] 兜底（超出时按登记顺序释放最旧的页）。
   void _trimScopes() {
-    while (_pageScopes.length > maxRetainedPages) {
-      _releaseScope(_pageScopes.keys.first);
+    final perOwner = <String, int>{};
+    final toRelease = <String>{};
+    for (final entry in _pageScopes.entries) {
+      final count = (perOwner[entry.value.owner] ?? 0) + 1;
+      perOwner[entry.value.owner] = count;
+      if (count > maxRetainedPages) toRelease.add(entry.key);
+    }
+    var remaining = _pageScopes.length - toRelease.length;
+    for (final id in _pageScopes.keys) {
+      if (remaining <= maxTotalRetainedPages) break;
+      if (toRelease.add(id)) remaining--;
+    }
+    for (final id in toRelease) {
+      _releaseScope(id);
     }
   }
 
   void _releaseScope(String id) {
     final ledger = _pageScopes.remove(id);
     if (ledger == null) return;
-    final keys = ledger.keys.toList();
-    _retainer.release(keys);
-    for (final key in keys) {
+    // 同一张图可能同时挂在别的页上（比如同一条结果出现在两个列表）：
+    // 还有活着的页在用它就先留着，否则那一页要整张重新解码。
+    final stillUsed = <CoverImageKey>{};
+    for (final other in _pageScopes.values) {
+      stillUsed.addAll(other.keys);
+    }
+    for (final key in ledger.keys) {
+      if (stillUsed.contains(key)) continue;
+      _retainer.releaseKey(key);
       _evictDecodedKey(key);
     }
   }
@@ -451,6 +603,7 @@ class CoverArtCache {
     _failed.clear();
     _decodedSides.clear();
     _retainer.clear();
+    _busy.clear();
     _bytes = 0;
   }
 }
