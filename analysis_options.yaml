@@ -14,6 +14,13 @@ analyzer:
     # vendored 的第三方补丁包（third_party/just_audio_media_kit）保持上游
     # 原貌，不参与项目级 lint；单独检查可运行 dart analyze third_party/...
     - third_party/**
+    - build/**
+    - android/**
+    - ios/**
+    - web/**
+    - windows/**
+    - macos/**
+    - linux/**
 
 linter:
   # The lint rules applied to this project can be customized in the
