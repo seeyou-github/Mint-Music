@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:ffi/ffi.dart';
 import 'package:xml/xml.dart';
 
 /// 读取系统里已经安装的字体族。
@@ -13,10 +15,20 @@ import 'package:xml/xml.dart';
 class SystemFonts {
   SystemFonts._();
 
+  /// `LOGFONTW`（x64）的字节数：前 28 字节是数值字段 + `lfFaceName[32]`。
+  static const int _logFontWSize = 92;
+
+  /// `lfCharSet` 在 `LOGFONTW` 里的字节偏移。
+  static const int _lfCharSetOffset = 23;
+
+  /// `DEFAULT_CHARSET`：不限制字符集，枚举所有字体族。
+  static const int _defaultCharSet = 1;
+
   static Future<List<String>> list() async {
     try {
       if (Platform.isWindows) {
-        return _listWindows();
+        // GDI 枚举是同步调用：放后台 isolate，别卡住启动和设置页。
+        return await Isolate.run(_listWindows);
       }
       if (Platform.isAndroid) {
         return await _listAndroid();
@@ -119,15 +131,28 @@ class SystemFonts {
       return 1;
     }, exceptionalReturn: 0);
 
+    // EnumFontFamiliesExW 要求传入一个 LOGFONTW（lfCharSet = DEFAULT_CHARSET
+    // 才会枚举所有字符集的字体，lfFaceName 留空表示所有字体族）；传空指针
+    // 不在文档约定内。这里按 LOGFONTW 布局分配并清零。
+    final logFont = calloc<Uint8>(_logFontWSize);
+    logFont[_lfCharSetOffset] = _defaultCharSet;
+
     final dc = getDC(0);
-    if (dc != 0) {
-      try {
-        enumFontFamiliesEx(dc, nullptr, callback.nativeFunction, 0, 0);
-      } finally {
-        releaseDC(0, dc);
+    try {
+      if (dc != 0) {
+        enumFontFamiliesEx(
+          dc,
+          logFont.cast<Void>(),
+          callback.nativeFunction,
+          0,
+          0,
+        );
       }
+    } finally {
+      if (dc != 0) releaseDC(0, dc);
+      callback.close();
+      calloc.free(logFont);
     }
-    callback.close();
 
     names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return names;

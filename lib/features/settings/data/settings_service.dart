@@ -671,12 +671,8 @@ class SettingsService {
 
   // -- lyric font settings --
   //
-  // 默认：思源宋体 / 90% / 字重 500。
-  // 旧默认值（system / 100% / 700）在 [SettingsProviders] 初始化时会被迁移。
-  String getLyricFontFamily() =>
-      _prefs.getString('lyric_font_family') ?? 'SourceHanSerif';
-  Future<void> setLyricFontFamily(String v) =>
-      _prefs.setString('lyric_font_family', v);
+  // 歌词字体跟随应用字体，不再单独保存（旧键 lyric_font_family 已废弃）；
+  // 字号 / 字重默认 90% / 500，旧默认值在初始化时会被迁移。
   double getLyricFontRate() => _prefs.getDouble('lyric_font_rate') ?? 0.9;
   Future<void> setLyricFontRate(double v) =>
       _prefs.setDouble('lyric_font_rate', v);

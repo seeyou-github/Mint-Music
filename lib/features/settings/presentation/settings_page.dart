@@ -2671,187 +2671,206 @@ class _AppFontSheetState extends ConsumerState<_AppFontSheet> {
               ),
               const SizedBox(height: AppSpacing.md),
               Expanded(
-                child: ListView(
-                  children: [
-                    // 内置字体（随安装包提供）
-                    ...AppFontManager.bundledFonts.map((font) {
-                      final isDefaultFont =
-                          font.family == AppTypography.defaultFontFamily;
-                      final isSelected =
-                          (selected == null && isDefaultFont) ||
-                          selected == font.family;
-                      return _buildFontOption(
-                        context,
-                        colors,
-                        title: context.tr(font.label),
-                        subtitle: isDefaultFont
-                            ? context.tr('内置字体（默认）')
-                            : context.tr('内置字体'),
-                        isSelected: isSelected,
-                        onTap: () => selectFamily(font.family),
-                      );
-                    }),
-                    // 系统默认字体（未注册到引擎，用平台默认字体渲染）
-                    _buildFontOption(
-                      context,
-                      colors,
-                      title: context.tr('系统默认字体'),
-                      subtitle: context.tr('使用系统默认字体'),
-                      isSelected: selected == AppFontManager.systemFontFamily,
-                      onTap: () =>
-                          selectFamily(AppFontManager.systemFontFamily),
-                    ),
-                    // 用户导入的字体文件
-                    ...fonts.map((font) {
-                      return _buildFontOption(
-                        context,
-                        colors,
-                        title: font.family,
-                        subtitle: font.fileName,
-                        isSelected: selected == font.family,
-                        onTap: () => selectFamily(font.family),
-                        onDelete: () {
-                          ref.read(appFontsProvider.notifier).remove(font);
-                        },
-                      );
-                    }),
-                    const SizedBox(height: AppSpacing.md),
-                    Divider(height: 1, color: colors.divider),
-                    const SizedBox(height: AppSpacing.md),
-                    Row(
-                      children: [
-                        Text(
-                          context.tr('系统字体'),
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: colors.textPrimary,
-                          ),
+                child: CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                        // 内置字体（随安装包提供）
+                        ...AppFontManager.bundledFonts.map((font) {
+                          final isDefaultFont =
+                              font.family == AppTypography.defaultFontFamily;
+                          final isSelected =
+                              (selected == null && isDefaultFont) ||
+                              selected == font.family;
+                          return _buildFontOption(
+                            context,
+                            colors,
+                            title: context.tr(font.label),
+                            subtitle: isDefaultFont
+                                ? context.tr('内置字体（默认）')
+                                : context.tr('内置字体'),
+                            isSelected: isSelected,
+                            onTap: () => selectFamily(font.family),
+                          );
+                        }),
+                        // 系统默认字体（未注册到引擎，用平台默认字体渲染）
+                        _buildFontOption(
+                          context,
+                          colors,
+                          title: context.tr('系统默认字体'),
+                          subtitle: context.tr('使用系统默认字体'),
+                          isSelected: selected == AppFontManager.systemFontFamily,
+                          onTap: () =>
+                              selectFamily(AppFontManager.systemFontFamily),
                         ),
-                        const Spacer(),
-                        if (systemFontsAsync.isLoading)
-                          const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        else
-                          Text(
-                            '${systemFonts.length}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.textHint,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    if (systemFontsAsync.hasError)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                          context.tr('读取系统字体失败'),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      )
-                    else ...[
-                      if (systemFonts.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(
-                            bottom: AppSpacing.sm,
-                          ),
-                          child: TextField(
-                            controller: _searchController,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: colors.textPrimary,
-                            ),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              hintText: context.tr('搜索系统字体'),
-                              hintStyle: TextStyle(
-                                fontSize: 13,
-                                color: colors.textHint,
-                              ),
-                              prefixIcon: Icon(
-                                Icons.search,
-                                size: 18,
-                                color: colors.textHint,
-                              ),
-                              prefixIconConstraints: const BoxConstraints(
-                                minWidth: 36,
-                                minHeight: 36,
-                              ),
-                              filled: true,
-                              fillColor: colors.surface,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 10,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(
-                                  color: colors.divider,
-                                ),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(
-                                  color: colors.divider,
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(
-                                  color: colors.primary,
-                                ),
+                        // 用户导入的字体文件
+                        ...fonts.map((font) {
+                          return _buildFontOption(
+                            context,
+                            colors,
+                            title: font.family,
+                            subtitle: font.fileName,
+                            isSelected: selected == font.family,
+                            onTap: () => selectFamily(font.family),
+                            onDelete: () {
+                              _confirmDeleteFont(font);
+                            },
+                          );
+                        }),
+                        const SizedBox(height: AppSpacing.md),
+                        Divider(height: 1, color: colors.divider),
+                        const SizedBox(height: AppSpacing.md),
+                        Row(
+                          children: [
+                            Text(
+                              context.tr('系统字体'),
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: colors.textPrimary,
                               ),
                             ),
-                            onChanged: (v) => setState(() => _query = v),
-                          ),
+                            const Spacer(),
+                            if (systemFontsAsync.isLoading)
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            else
+                              Text(
+                                '${systemFonts.length}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.textHint,
+                                ),
+                              ),
+                          ],
                         ),
-                      if (systemFontsAsync.isLoading)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Center(
+                        const SizedBox(height: AppSpacing.sm),
+                        if (systemFontsAsync.hasError)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Text(
-                              context.tr('正在读取系统字体...'),
+                              context.tr('读取系统字体失败'),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: colors.textSecondary,
                               ),
                             ),
-                          ),
-                        )
-                      else if (visibleSystemFonts.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(
-                            systemFonts.isEmpty
-                                ? context.tr('未读取到系统字体')
-                                : context.tr('没有匹配的系统字体'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colors.textSecondary,
+                          )
+                        else ...[
+                          if (systemFonts.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.sm,
+                              ),
+                              child: TextField(
+                                controller: _searchController,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: colors.textPrimary,
+                                ),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: context.tr('搜索系统字体'),
+                                  hintStyle: TextStyle(
+                                    fontSize: 13,
+                                    color: colors.textHint,
+                                  ),
+                                  prefixIcon: Icon(
+                                    Icons.search,
+                                    size: 18,
+                                    color: colors.textHint,
+                                  ),
+                                  prefixIconConstraints: const BoxConstraints(
+                                    minWidth: 36,
+                                    minHeight: 36,
+                                  ),
+                                  filled: true,
+                                  fillColor: colors.surface,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 10,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: colors.divider,
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: colors.divider,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: colors.primary,
+                                    ),
+                                  ),
+                                ),
+                                onChanged: (v) => setState(() => _query = v),
+                              ),
                             ),
-                          ),
-                        )
-                      else
-                        ...visibleSystemFonts.map((family) {
-                          return _buildFontOption(
-                            context,
-                            colors,
-                            title: family,
-                            subtitle: context.tr('系统字体'),
-                            isSelected: selected == family,
-                            onTap: () => selectFamily(family),
-                          );
-                        }),
-                    ],
-                    const SizedBox(height: AppSpacing.lg),
+                          if (systemFontsAsync.isLoading)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: Center(
+                                child: Text(
+                                  context.tr('正在读取系统字体...'),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: colors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (visibleSystemFonts.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Text(
+                                systemFonts.isEmpty
+                                    ? context.tr('未读取到系统字体')
+                                    : context.tr('没有匹配的系统字体'),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                            ),
+                        ],
+                        ],
+                      ),
+                    ),
+                    // 系统字体可能有几百个：按需构建（SliverList），
+                    // 不要一次全建、搜索时整列表重建。
+                    if (!systemFontsAsync.hasError &&
+                        !systemFontsAsync.isLoading &&
+                        visibleSystemFonts.isNotEmpty)
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) {
+                            final family = visibleSystemFonts[index];
+                            return _buildFontOption(
+                              context,
+                              colors,
+                              title: family,
+                              subtitle: context.tr('系统字体'),
+                              isSelected: selected == family,
+                              onTap: () => selectFamily(family),
+                            );
+                          },
+                          childCount: visibleSystemFonts.length,
+                        ),
+                      ),
+                    const SliverToBoxAdapter(
+                      child: SizedBox(height: AppSpacing.lg),
+                    ),
                   ],
                 ),
               ),
@@ -2895,6 +2914,43 @@ class _AppFontSheetState extends ConsumerState<_AppFontSheet> {
         ),
       ),
     );
+  }
+
+  /// 删除导入字体前先确认（删了要重新导入才能恢复）。
+  Future<void> _confirmDeleteFont(AppFont font) async {
+    final colors = widget.colors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.dialogSurface,
+        title: Text(
+          context.tr('删除字体'),
+          style: TextStyle(fontSize: 16, color: colors.textPrimary),
+        ),
+        content: Text(
+          '${context.tr('确定删除这个字体吗？删除后需要重新导入字体文件才能恢复。')}\n${font.family}',
+          style: TextStyle(fontSize: 14, color: colors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(
+              context.tr('取消'),
+              style: TextStyle(color: colors.textSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(
+              context.tr('删除'),
+              style: TextStyle(color: colors.error),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await ref.read(appFontsProvider.notifier).remove(font);
   }
 
   void _showMessage(String message) {

@@ -61,10 +61,17 @@ class AppFontsNotifier extends StateNotifier<List<AppFont>> {
   }
 
   /// 删除导入的字体。
+  ///
+  /// 删掉的正好是当前字体时，同步把选中状态和全局排版切回默认字体，
+  /// 否则界面和实际字体要等重启才恢复一致。
   Future<void> remove(AppFont font) async {
     await _manager.remove(font);
     if (!mounted) return;
     state = _manager.fonts;
+    if (_ref.read(appFontSelectedProvider) == font.family) {
+      _ref.read(appFontSelectedProvider.notifier).state = null;
+      _applyFontFamily(null);
+    }
   }
 
   /// 把选中的字体应用到全局排版。
