@@ -10,6 +10,7 @@ import '../../../shared/utils/tag_editor_location.dart';
 import '../../../core/l10n/l10n.dart';
 import '../../../core/platform/app_activity.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_provider.dart';
 import '../../../core/utils/responsive_layout.dart';
 import '../../../shared/widgets/default_cover_image.dart';
@@ -29,6 +30,7 @@ import '../../../core/theme/background_derivation.dart';
 import '../domain/services/cover_color_extractor.dart';
 import '../../library/application/playlist_providers.dart';
 import '../../plugin/application/plugin_providers.dart';
+import '../../settings/application/font_providers.dart';
 import '../../settings/application/settings_providers.dart';
 import '../../../shared/widgets/song_action_sheet.dart';
 import '../../../shared/widgets/sleep_timer_picker.dart';
@@ -975,7 +977,9 @@ class _PlayerLyricsPage extends ConsumerWidget {
     final baseFontSize = 22.0 * fontSizeScale * layoutScale;
     final transFontSize = 15.0 * fontSizeScale * layoutScale;
     final romanFontSize = 13.0 * fontSizeScale * layoutScale;
-    final watchFontFamily = ref.watch(lyricFontFamilyProvider);
+    final watchFontFamily = AppTypography.resolveFontFamily(
+      ref.watch(appFontSelectedProvider),
+    );
     final watchFontRate = ref.watch(lyricFontRateProvider);
     final watchFontWeight = ref.watch(lyricFontWeightProvider);
     final lyricCenterAlign = ref.watch(lyricCenterAlignProvider);

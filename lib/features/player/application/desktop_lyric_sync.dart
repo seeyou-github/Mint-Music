@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/l10n/l10n.dart';
 import '../../../core/theme/app_font_manager.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../settings/application/font_providers.dart';
 import '../../settings/application/settings_providers.dart';
 import '../domain/models/desktop_lyric_settings.dart';
@@ -215,21 +216,20 @@ class DesktopLyricSyncController extends StateNotifier<DesktopLyricStatus>
     );
   }
 
-  /// 播放页「歌词设置」里的字体（族名 + 文件路径）。
+  /// 歌词字体直接跟随「设置 - 外观设置 - 应用字体」。
   ///
   /// Windows / Android 的系统悬浮窗是原生渲染，需要把字体文件交给原生侧；
   /// Flutter 回退层直接用族名即可。找不到对应字体文件时退回按族名使用。
   Future<({String family, String path})?> _lyricFont() async {
-    final selected = _ref.read(lyricFontFamilyProvider).trim();
-    if (selected.isEmpty || selected == 'system') return null;
+    final selected = AppTypography.resolveFontFamily(
+      _ref.read(appFontSelectedProvider),
+    );
+    // 「系统默认字体」不是真实安装的族名，交给原生侧走自带回退字体。
+    if (selected == AppFontManager.systemFontFamily) return null;
 
     for (final bundled in AppFontManager.bundledFonts) {
       if (bundled.family != selected) continue;
       return (family: bundled.family, path: bundled.asset);
-    }
-    // pubspec 里内置的「阿里巴巴圆润体」不在 AppFontManager 的字体列表里。
-    if (selected == 'lyricfont') {
-      return (family: selected, path: 'assets/fonts/lyricfont.ttf');
     }
 
     final fonts = _ref.read(appFontsProvider);
@@ -243,7 +243,7 @@ class DesktopLyricSyncController extends StateNotifier<DesktopLyricStatus>
         break;
       }
     }
-    // 平台自带字体（如苹方）：只传族名，让原生侧按系统字体查找。
+    // 系统已安装字体：只传族名，让原生侧按系统字体查找。
     return (family: selected, path: '');
   }
 
@@ -530,9 +530,9 @@ final desktopLyricSyncProvider =
       ) {
         unawaited(controller.pushPlayState());
       });
-      // 播放页「歌词设置」里的字体 / 字重 / 字号：原生悬浮窗需要立即刷新，
+      // 歌词字体（跟随应用字体）/ 字重 / 字号：原生悬浮窗需要立即刷新，
       // 否则只有等下次切歌或修改桌面歌词设置才会生效。
-      ref.listen(lyricFontFamilyProvider, (_, __) {
+      ref.listen(appFontSelectedProvider, (_, __) {
         controller.onLyricStyleChanged();
       });
       ref.listen(lyricFontWeightProvider, (_, __) {

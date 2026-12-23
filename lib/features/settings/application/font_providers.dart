@@ -15,6 +15,11 @@ final appFontsProvider = StateNotifierProvider<AppFontsNotifier, List<AppFont>>(
 /// 当前选中的字体族名（null = 使用默认字体）。
 final appFontSelectedProvider = StateProvider<String?>((ref) => null);
 
+/// 系统已安装字体族（外观设置 → 应用字体里选择）。
+final systemFontsProvider = FutureProvider<List<String>>((ref) async {
+  return AppFontManager.instance.loadSystemFonts();
+});
+
 /// 字体列表与选择的管理。
 class AppFontsNotifier extends StateNotifier<List<AppFont>> {
   AppFontsNotifier(this._ref) : super(const <AppFont>[]) {
@@ -44,7 +49,8 @@ class AppFontsNotifier extends StateNotifier<List<AppFont>> {
 
   /// 选择应用字体（null = 恢复默认字体）。
   ///
-  /// [family] 可以是导入字体的族名，也可以是内置字体（思源宋体 / 方正兰亭黑）的族名。
+  /// [family] 可以是导入字体的族名、内置字体（思源宋体）的族名，
+  /// 也可以是系统已安装字体的族名。
   Future<void> select(String? family) async {
     await _manager.select(family);
     if (!mounted) return;
@@ -63,8 +69,6 @@ class AppFontsNotifier extends StateNotifier<List<AppFont>> {
 
   /// 把选中的字体应用到全局排版。
   static void _applyFontFamily(String? family) {
-    AppTypography.fontFamily = (family == null || family.isEmpty)
-        ? AppTypography.defaultFontFamily
-        : family;
+    AppTypography.fontFamily = AppTypography.resolveFontFamily(family);
   }
 }

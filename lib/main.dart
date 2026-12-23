@@ -91,9 +91,7 @@ void main() async {
     AppFontManager.instance.load().then((_) {
       final selected = AppFontManager.instance.selectedFamily;
       container.read(appFontSelectedProvider.notifier).state = selected;
-      AppTypography.fontFamily = (selected == null || selected.isEmpty)
-          ? AppTypography.defaultFontFamily
-          : selected;
+      AppTypography.fontFamily = AppTypography.resolveFontFamily(selected);
       print('>>> main: 应用字体 -> ${AppTypography.fontFamily}');
     }),
   );

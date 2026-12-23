@@ -1,16 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/platform/file_manager_service.dart';
-import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
-import '../../core/theme/app_font_manager.dart';
 import '../../core/theme/theme_provider.dart';
 import '../utils/tag_editor_location.dart';
 import '../../core/l10n/l10n.dart';
@@ -28,9 +25,7 @@ import '../../features/player/presentation/playback_source_navigation.dart';
 import '../../features/player/presentation/widgets/lyric_search_sheet.dart';
 import '../../features/radio/application/radio_session.dart';
 import '../../features/download/application/download_providers.dart';
-import '../../features/settings/application/font_providers.dart';
 import '../../features/settings/application/settings_providers.dart';
-import '../../features/settings/data/settings_service.dart';
 import '../../features/plugin/application/plugin_providers.dart';
 import '../../features/plugin/domain/plugin_types.dart';
 import '../../features/plugin/domain/source_id_mapping.dart';
@@ -638,7 +633,6 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
                   // 的歌词可直接写进歌曲文件）；在线歌曲保持原有入口。
                   if (widget.song.isLocal) ..._buildLocalSongItems(colors),
                   _buildSearchLyricItem(colors),
-                  _buildLyricSettingsItem(colors),
                   ..._buildBlacklistItems(colors, blacklist),
                 ],
                 // --- Full mode (song context menu) ---
@@ -1310,7 +1304,7 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
     );
   }
 
-  /// 黑名单菜单项（播放页「更多」里在「歌词设置」下方）。
+  /// 黑名单菜单项（播放页「更多」里在「搜索歌词」下方）。
   ///
   /// * 没被拉黑 → 「添加到黑名单」/「歌曲添加到黑名单」+「歌手添加到黑名单」
   /// * 被歌曲黑名单拉黑 → 「从黑名单移除」（歌手也在黑名单里时顺带加入白名单）
@@ -1511,7 +1505,7 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
     ];
   }
 
-  /// 「搜索歌词」入口（播放页更多菜单位于「歌词设置」上方；列表页更多菜单
+  /// 「搜索歌词」入口（播放页更多菜单；列表页更多菜单
   /// 紧跟在「编辑标签」下方，仅本地歌曲显示）。
   ///
   /// 没有歌词时播放页会有同名按钮；这里始终提供，方便替换歌词或删除关联。
@@ -1542,454 +1536,6 @@ class _SongActionSheetState extends ConsumerState<SongActionSheet> {
         ),
       ),
     );
-  }
-
-  Widget _buildLyricSettingsItem(ThemeColors colors) {
-    return InkWell(
-      onTap: () {
-        // 注意：不要在这里 Navigator.pop(context)！
-        // 如果先关闭 SongActionSheet，_SongActionSheetState（ConsumerState）会被 dispose，
-        // 后续 _persist* 方法中任何基于 widget ref / context 的操作都会失效，
-        // 偏好设置写入会静默失败。
-        // 改为在当前 ActionSheet 之上再叠加一层歌词设置 BottomSheet。
-        _showLyricSettings();
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.md,
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.lyrics, size: 22, color: _colors.textSecondary),
-            const SizedBox(width: AppSpacing.md),
-            Text(
-              context.tr('歌词设置'),
-              style: TextStyle(fontSize: 15, color: _colors.textSecondary),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 「启用桌面歌词」开关（播放页更多菜单）。
-  ///
-  /// 设置页不再提供这个开关，改由播放页随手开关。
-  /// 「歌词设置」弹层。
-  ///
-  /// 原来这里的显示翻译 / 罗马音 / 模糊 / 缩放 / 居中 / Apple Music 风格
-  /// 等开关都已移除（行为固定），字体相关三项直接放在这一层。
-  void _showLyricSettings() {
-    showModalBottomSheet(
-      useRootNavigator: true,
-      context: context,
-      sheetAnimationStyle: _sheetAnimationStyle,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) {
-        // 使用 ProviderScope 读取/写入设置
-        final container = ProviderScope.containerOf(ctx);
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
-          ),
-          child: StatefulBuilder(
-            builder: (context, setSheetState) {
-              // 在 StatefulBuilder 内部读取，选择器关闭后能刷新显示值。
-              final family = container.read(lyricFontFamilyProvider);
-              final rate = container.read(lyricFontRateProvider);
-              final weight = container.read(lyricFontWeightProvider);
-              return _ScrollableSheet(
-                title: context.tr('歌词设置'),
-                children: [
-                  // 选择字体
-                  _fontSettingRow(
-                    context,
-                    container,
-                    context.tr('选择字体'),
-                    _lyricFontLabel(family),
-                    () {
-                      _showFontFamilyPicker(context, container).then((_) {
-                        // 子弹层打开期间宿主 sheet 可能已被关掉（此时
-                        // StatefulBuilder 已卸载），再 setSheetState 会抛
-                        // setState-after-dispose，先判存活。
-                        if (!context.mounted) return;
-                        setSheetState(() {});
-                      });
-                    },
-                  ),
-                  Divider(
-                    height: 1,
-                    indent: 16,
-                    endIndent: 16,
-                    color: _colors.divider,
-                  ),
-                  // 字体大小
-                  _fontSettingRow(
-                    context,
-                    container,
-                    context.tr('字体大小'),
-                    '${(rate * 100).toInt()}%',
-                    () {
-                      _showFontRatePicker(context, container).then((_) {
-                        if (!context.mounted) return;
-                        setSheetState(() {});
-                      });
-                    },
-                  ),
-                  Divider(
-                    height: 1,
-                    indent: 16,
-                    endIndent: 16,
-                    color: _colors.divider,
-                  ),
-                  // 字重
-                  _fontSettingRow(
-                    context,
-                    container,
-                    context.tr('字重'),
-                    '$weight',
-                    () {
-                      _showFontWeightPicker(context, container).then((_) {
-                        if (!context.mounted) return;
-                        setSheetState(() {});
-                      });
-                    },
-                  ),
-                ],
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
-
-  /// 歌词字体的显示名。
-  String _lyricFontLabel(String family) {
-    const map = {'': '系统默认', 'lyricfont': '阿里巴巴圆润体'};
-    final label = map[family];
-    if (label != null) return label;
-    for (final font in AppFontManager.bundledFonts) {
-      if (font.family == family) return font.label;
-    }
-    return family;
-  }
-
-  Widget _fontSettingRow(
-    BuildContext ctx,
-    ProviderContainer c,
-    String title,
-    String value,
-    VoidCallback onTap,
-  ) {
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.md,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                title,
-                style: TextStyle(fontSize: 15, color: _colors.textPrimary),
-              ),
-            ),
-            Text(
-              value,
-              style: TextStyle(fontSize: 13, color: _colors.textSecondary),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right, size: 18, color: _colors.textSecondary),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showFontFamilyPicker(
-    BuildContext ctx,
-    ProviderContainer container,
-  ) {
-    final fonts = ['系统默认', '阿里巴巴圆润体'];
-    final current = container.read(lyricFontFamilyProvider);
-    final map = {'': '系统默认', 'lyricfont': '阿里巴巴圆润体'};
-    final revMap = {'系统默认': '', '阿里巴巴圆润体': 'lyricfont'};
-    // 「设置 - 外观设置 - 应用字体」里导入的字体也出现在字体列表中。
-    final importedFonts = container.read(appFontsProvider);
-    for (final font in importedFonts) {
-      if (map.containsKey(font.family)) continue;
-      fonts.add(font.family);
-      map[font.family] = font.family;
-      revMap[font.family] = font.family;
-    }
-    // 随安装包内置的字体（思源宋体 / 方正兰亭黑）。
-    for (final font in AppFontManager.bundledFonts) {
-      if (map.containsKey(font.family)) continue;
-      fonts.add(font.label);
-      map[font.family] = font.label;
-      revMap[font.label] = font.family;
-    }
-    final currentLabel = map[current] ?? '系统默认';
-
-    return showModalBottomSheet(
-      useRootNavigator: true,
-      context: ctx,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx2) => _ScrollableSheet(
-        title: ctx2.tr('选择字体'),
-        children: [
-          ...fonts.map(
-            (f) => ListTile(
-              title: Text(
-                ctx2.tr(f),
-                style: TextStyle(
-                  color: f == currentLabel
-                      ? AppColors.primary
-                      : _colors.textPrimary,
-                ),
-              ),
-              trailing: f == currentLabel
-                  ? const Icon(Icons.check, size: 18, color: AppColors.primary)
-                  : null,
-              onTap: () async {
-                final val = revMap[f]!;
-                container.read(lyricFontFamilyProvider.notifier).state = val;
-                await _persistStringSetting(
-                  container,
-                  lyricFontFamilyProvider,
-                  val,
-                  (s) => s.setLyricFontFamily(val),
-                );
-                if (ctx2.mounted) Navigator.pop(ctx2);
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showFontRatePicker(
-    BuildContext ctx,
-    ProviderContainer container,
-  ) {
-    return showModalBottomSheet(
-      useRootNavigator: true,
-      context: ctx,
-      sheetAnimationStyle: _sheetAnimationStyle,
-      backgroundColor: Colors.transparent,
-      builder: (ctx2) {
-        return Container(
-          decoration: BoxDecoration(
-            // 跟随主题：原来写死深色，浅色主题下这块底和外层白色弹层对不上。
-            color: _colors.dialogSurface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-          ),
-          child: StatefulBuilder(
-            builder: (context, setState) {
-              final c2 = ProviderScope.containerOf(context);
-              final rate = c2.read(lyricFontRateProvider);
-              return _ScrollableSheet(
-                title: context.tr('字体大小'),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        Text(
-                          '${(rate * 100).toInt()}%',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: _colors.textPrimary,
-                          ),
-                        ),
-                        Expanded(
-                          child: Slider(
-                            value: rate,
-                            min: 0.5,
-                            max: 2.0,
-                            divisions: 15,
-                            activeColor: AppColors.primary,
-                            onChanged: (v) {
-                              // 拖动过程中只改内存，不落盘：
-                              // onChanged 每帧触发，逐次重写整个设置文件太浪费。
-                              c2.read(lyricFontRateProvider.notifier).state = v;
-                              setState(() {});
-                            },
-                            onChangeEnd: (v) async {
-                              await _persistDoubleSetting(
-                                container,
-                                lyricFontRateProvider,
-                                v,
-                                (s) => s.setLyricFontRate(v),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _showFontWeightPicker(
-    BuildContext ctx,
-    ProviderContainer container,
-  ) {
-    final weights = ['400 正常', '500 中等', '600 半粗', '700 粗', '800 特粗', '900 黑'];
-
-    return showModalBottomSheet(
-      useRootNavigator: true,
-      context: ctx,
-      sheetAnimationStyle: _sheetAnimationStyle,
-      backgroundColor: Colors.transparent,
-      builder: (ctx2) => Container(
-        decoration: BoxDecoration(
-          color: _colors.dialogSurface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-        ),
-        child: SafeArea(
-          child: StatefulBuilder(
-            builder: (context, setState) {
-              final c2 = ProviderScope.containerOf(context);
-              final current = c2.read(lyricFontWeightProvider);
-              return SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(height: 8),
-                    Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: _colors.divider,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      context.tr('字重'),
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: _colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    ...weights.map((w) {
-                      final v = int.parse(w.split(' ')[0]);
-                      return ListTile(
-                        title: Text(
-                          context.tr(w),
-                          style: TextStyle(
-                            color: v == current
-                                ? AppColors.primary
-                                : _colors.textPrimary,
-                          ),
-                        ),
-                        trailing: v == current
-                            ? const Icon(
-                                Icons.check,
-                                size: 18,
-                                color: AppColors.primary,
-                              )
-                            : null,
-                        onTap: () async {
-                          container
-                                  .read(lyricFontWeightProvider.notifier)
-                                  .state =
-                              v;
-                          await _persistIntSetting(
-                            container,
-                            lyricFontWeightProvider,
-                            v,
-                            (s) => s.setLyricFontWeight(v),
-                          );
-                          if (ctx2.mounted) {
-                            setState(() {});
-                            Navigator.pop(ctx2);
-                          }
-                        },
-                      );
-                    }),
-                    const SizedBox(height: 16),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _persistStringSetting(
-    ProviderContainer c,
-    StateProvider<String> p,
-    String v,
-    Future<void> Function(SettingsService svc) saveFn,
-  ) async {
-    c.read(p.notifier).state = v;
-    try {
-      final svc = await c.read(settingsServiceProvider.future);
-      await saveFn(svc);
-      if (kDebugMode) {
-        debugPrint('[Settings] saved String ${p.name ?? p.runtimeType} = "$v"');
-      }
-    } catch (e) {
-      debugPrint('[Settings] persistString error: $e');
-    }
-  }
-
-  Future<void> _persistDoubleSetting(
-    ProviderContainer c,
-    StateProvider<double> p,
-    double v,
-    Future<void> Function(SettingsService svc) saveFn,
-  ) async {
-    c.read(p.notifier).state = v;
-    try {
-      final svc = await c.read(settingsServiceProvider.future);
-      await saveFn(svc);
-      if (kDebugMode) {
-        debugPrint('[Settings] saved Double ${p.name ?? p.runtimeType} = $v');
-      }
-    } catch (e) {
-      debugPrint('[Settings] persistDouble error: $e');
-    }
-  }
-
-  Future<void> _persistIntSetting(
-    ProviderContainer c,
-    StateProvider<int> p,
-    int v,
-    Future<void> Function(SettingsService svc) saveFn,
-  ) async {
-    c.read(p.notifier).state = v;
-    try {
-      final svc = await c.read(settingsServiceProvider.future);
-      await saveFn(svc);
-      if (kDebugMode) {
-        debugPrint('[Settings] saved Int ${p.name ?? p.runtimeType} = $v');
-      }
-    } catch (e) {
-      debugPrint('[Settings] persistInt error: $e');
-    }
   }
 
   void _appendToQueue() {

@@ -537,9 +537,7 @@ class _AppState extends ConsumerState<App> {
   ///
   /// 没有选择过字体时使用默认字体（内置的思源宋体）。
   ThemeData _applyAppFont(ThemeData theme, String? family) {
-    final effective = (family == null || family.isEmpty)
-        ? AppTypography.defaultFontFamily
-        : family;
+    final effective = AppTypography.resolveFontFamily(family);
     return theme.copyWith(
       textTheme: theme.textTheme.apply(fontFamily: effective),
     );

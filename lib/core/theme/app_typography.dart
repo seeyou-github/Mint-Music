@@ -7,8 +7,16 @@ class AppTypography {
   static const String defaultFontFamily = 'SourceHanSerif';
 
   /// 应用字体族。默认为内置的思源宋体，可在「设置 - 外观设置 - 应用字体」
-  /// 里切换成内置的方正兰亭黑或导入的字体。
+  /// 里切换成系统已安装字体或导入的字体。
   static String fontFamily = defaultFontFamily;
+
+  /// 把设置里保存的字体选择（null / 空串表示默认）解析成实际使用的族名。
+  ///
+  /// 歌词字体现在与应用字体保持一致，也统一走这个解析。
+  static String resolveFontFamily(String? family) {
+    if (family == null || family.trim().isEmpty) return defaultFontFamily;
+    return family;
+  }
 
   static TextStyle get displayLarge => TextStyle(
     fontFamily: fontFamily,

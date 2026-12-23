@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/l10n/l10n.dart';
+import '../../../core/theme/app_typography.dart';
+import '../../settings/application/font_providers.dart';
 import '../../settings/application/settings_providers.dart';
 import '../application/desktop_lyric_controller.dart';
 import '../application/desktop_lyric_sync.dart';
@@ -72,7 +74,9 @@ class _DesktopLyricWindowState extends ConsumerState<DesktopLyricWindow> {
     final activeIndex = ref.watch(desktopLyricActiveIndexProvider);
     final showTranslation = ref.watch(lyricShowTranslationProvider);
     final showRoman = ref.watch(lyricShowRomanProvider);
-    final fontFamily = ref.watch(lyricFontFamilyProvider).trim();
+    final fontFamily = AppTypography.resolveFontFamily(
+      ref.watch(appFontSelectedProvider),
+    );
     final fontSizeRate = ref.watch(lyricFontRateProvider).clamp(0.5, 2.0);
     final fontWeight = _fontWeightFromValue(ref.watch(lyricFontWeightProvider));
 

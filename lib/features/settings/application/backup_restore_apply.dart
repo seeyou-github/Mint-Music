@@ -115,9 +115,7 @@ Future<bool> applyRestoredBackup(
     await AppFontManager.instance.reload();
     final selected = AppFontManager.instance.selectedFamily;
     container.read(appFontSelectedProvider.notifier).state = selected;
-    AppTypography.fontFamily = (selected == null || selected.isEmpty)
-        ? AppTypography.defaultFontFamily
-        : selected;
+    AppTypography.fontFamily = AppTypography.resolveFontFamily(selected);
     container.invalidate(appFontsProvider);
   } catch (e) {
     debugPrint('[BackupRestore] 重新加载字体失败: $e');

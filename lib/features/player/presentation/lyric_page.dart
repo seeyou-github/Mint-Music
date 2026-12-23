@@ -6,12 +6,14 @@ import 'package:go_router/go_router.dart';
 import '../../../core/l10n/l10n.dart';
 import '../../../core/platform/app_activity.dart';
 import '../../../core/theme/theme_provider.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../shared/widgets/share_preview_dialog.dart';
 import '../application/playback_controller.dart';
 import '../../radio/application/radio_session.dart';
 import '../application/playback_ui_providers.dart';
 import '../application/lyric_controller.dart';
 import '../domain/models/song.dart';
+import '../../settings/application/font_providers.dart';
 import '../../settings/application/settings_providers.dart';
 import '../../library/application/playlist_providers.dart';
 import '../../library/domain/models/playlist.dart';
@@ -126,7 +128,9 @@ class _LyricPageState extends ConsumerState<LyricPage> {
     final baseFontSize = 35.0 * fontSizeScale;
     final transFontSize = 18.0 * fontSizeScale;
     final romanFontSize = 14.0 * fontSizeScale;
-    final watchFontFamily = ref.watch(lyricFontFamilyProvider);
+    final watchFontFamily = AppTypography.resolveFontFamily(
+      ref.watch(appFontSelectedProvider),
+    );
     final watchFontRate = ref.watch(lyricFontRateProvider);
     final watchFontWeight = ref.watch(lyricFontWeightProvider);
     final lyricCenterAlign = ref.watch(lyricCenterAlignProvider);

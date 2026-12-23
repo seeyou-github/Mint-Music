@@ -273,10 +273,8 @@ class LyricDisplayDefaults {
 }
 
 // -- lyric font --
-// 默认：思源宋体 / 90% / 字重 500。
-final lyricFontFamilyProvider = StateProvider<String>(
-  (ref) => 'SourceHanSerif',
-);
+// 歌词字体不再单独设置：直接跟随「设置 - 外观设置 - 应用字体」。
+// 这里只保留歌词字号 / 字重两项，默认 90% / 字重 500。
 final lyricFontRateProvider = StateProvider<double>((ref) => 0.9);
 final lyricFontWeightProvider = StateProvider<int>((ref) => 500);
 
@@ -813,8 +811,6 @@ final settingsInitProvider = FutureProvider<void>((ref) async {
       LyricDisplayDefaults.centerAlign;
   ref.read(lyricImmersiveColorProvider.notifier).state = svc
       .getLyricImmersiveColor();
-  ref.read(lyricFontFamilyProvider.notifier).state =
-      await _migrateLyricFontFamily(svc);
   ref.read(lyricFontRateProvider.notifier).state = await _migrateLyricFontRate(
     svc,
   );
@@ -867,26 +863,16 @@ Future<void> persistSetting(
 }
 
 // ---------------------------------------------------------------------------
-// 歌词字体默认值迁移
+// 歌词字号 / 字重默认值迁移
 //
-// 歌词字体三项（字体 / 字号 / 字重）已经移进「歌词设置」，默认值改成
-// 思源宋体 / 90% / 500。老用户本地存的还是旧默认值（system / 100% / 700），
-// 直接读会一直沿用旧值，这里做一次性迁移。
+// 歌词字体跟随应用字体，不再单独保存；字号 / 字重默认值改成 90% / 500。
+// 老用户本地存的还是旧默认值（100% / 700），这里做一次性迁移。
 // ---------------------------------------------------------------------------
 
-const String _oldLyricFontFamily = 'system';
-const String _defaultLyricFontFamily = 'SourceHanSerif';
 const double _oldLyricFontRate = 1.0;
 const double _defaultLyricFontRate = 0.9;
 const int _oldLyricFontWeight = 700;
 const int _defaultLyricFontWeight = 500;
-
-Future<String> _migrateLyricFontFamily(SettingsService svc) async {
-  final value = svc.getLyricFontFamily();
-  if (value != _oldLyricFontFamily) return value;
-  await svc.setLyricFontFamily(_defaultLyricFontFamily);
-  return _defaultLyricFontFamily;
-}
 
 Future<double> _migrateLyricFontRate(SettingsService svc) async {
   final value = svc.getLyricFontRate();

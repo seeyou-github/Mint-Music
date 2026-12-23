@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show FontLoader;
@@ -8,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../platform/app_paths.dart';
 import '../storage/app_preferences.dart';
+import 'system_fonts.dart';
 
 /// 导入到应用的字体。
 class AppFont {
@@ -54,8 +54,8 @@ class AppFontManager {
 
   /// 随安装包内置的字体（无需导入即可使用）。
   ///
-  /// - `SourceHanSerif`：思源宋体（**应用默认字体**）
-  /// - `FZLantingHei`：方正兰亭黑
+  /// 目前只内置 `SourceHanSerif`：思源宋体（**应用默认字体**）。
+  /// 其它字体通过「导入字体文件」或「系统字体」选择。
   ///
   /// [asset] 是相对 `flutter_assets` 的资源路径，Windows 端桌面歌词需要
   /// 用它把字体注册进原生侧。
@@ -66,11 +66,6 @@ class AppFontManager {
       label: '思源宋体',
       asset: 'assets/fonts/SourceHanSerif.otf',
     ),
-    (
-      family: 'FZLantingHei',
-      label: '方正兰亭黑',
-      asset: 'assets/fonts/FZLantingHei.ttf',
-    ),
   ];
 
   /// 「系统默认字体」对应的字体族名。
@@ -80,11 +75,35 @@ class AppFontManager {
   static const String systemFontFamily = 'PingFangSC';
 
   final List<AppFont> _fonts = [];
+  List<String> _systemFonts = const <String>[];
+  bool _systemFontsLoaded = false;
+  Future<List<String>>? _systemFontsLoading;
   String? _selectedFamily;
   bool _loaded = false;
 
   /// 已导入的字体列表。
   List<AppFont> get fonts => List.unmodifiable(_fonts);
+
+  /// 系统已安装字体族列表（Windows / Android）。
+  List<String> get systemFonts => List.unmodifiable(_systemFonts);
+
+  /// 读取并缓存系统已安装字体族（重复调用复用同一结果）。
+  Future<List<String>> loadSystemFonts({bool refresh = false}) {
+    if (!refresh && _systemFontsLoaded) {
+      return Future.value(_systemFonts);
+    }
+    if (!refresh && _systemFontsLoading != null) {
+      return _systemFontsLoading!;
+    }
+    final future = SystemFonts.list().then((fonts) {
+      _systemFonts = List<String>.unmodifiable(fonts);
+      _systemFontsLoaded = true;
+      _systemFontsLoading = null;
+      return _systemFonts;
+    });
+    _systemFontsLoading = future;
+    return future;
+  }
 
   /// 设置里保存的字体清单（不检查文件、不注册引擎）。
   ///
@@ -169,11 +188,25 @@ class AppFontManager {
           // 单个字体损坏时跳过，不影响其它字体。
         }
       }
+      // 读取系统字体列表，既给「应用字体」选择列表用，也用来校验上次选择的
+      // 系统字体是否仍然安装。
+      try {
+        await loadSystemFonts();
+      } catch (_) {}
+
       final selected = prefs.getString(_selectedKey);
-      // 内置字体（思源宋体 / 方正兰亭黑）也可以被选中。
+      // 内置字体（思源宋体）、导入字体、系统已安装字体都可以被选中。
       final isBundled = bundledFonts.any((f) => f.family == selected);
+      final isSystem =
+          selected == systemFontFamily ||
+          (_systemFontsLoaded && _systemFonts.contains(selected));
+      // 系统字体列表读不到（其它平台 / 枚举失败）时保留用户选择，避免误清空。
+      final acceptAnySystem = !_systemFontsLoaded || _systemFonts.isEmpty;
       if (selected != null &&
-          (isBundled || _fonts.any((f) => f.family == selected))) {
+          (isBundled ||
+              isSystem ||
+              acceptAnySystem ||
+              _fonts.any((f) => f.family == selected))) {
         _selectedFamily = selected;
       }
     } catch (e) {

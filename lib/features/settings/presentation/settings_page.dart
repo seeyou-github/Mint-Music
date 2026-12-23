@@ -6,9 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../../../core/constants/app_constants.dart';
 import '../../../core/constants/app_routes.dart';
 import '../../../core/l10n/l10n.dart';
 import '../../../core/platform/app_paths.dart';
@@ -28,7 +26,6 @@ import '../application/settings_providers.dart';
 import '../data/settings_service.dart';
 import '../../plugin/application/plugin_providers.dart';
 import '../../player/application/desktop_lyric_controller.dart';
-import '../../player/application/desktop_lyric_sync.dart';
 import '../../player/domain/models/desktop_lyric_settings.dart';
 
 const _settingsSheetAnimationStyle = AnimationStyle(
@@ -1142,6 +1139,8 @@ class _AppearanceContent extends ConsumerWidget {
         _buildThemeGroup(context, ref, colors),
         // 原「播放设置」整块并入外观设置页（标题已改为「歌曲列表」）。
         const _PlaybackContent(),
+        // 歌词字号 / 字重（原播放详情页「歌词设置」里），放在桌面歌词上方。
+        _buildLyricSettingsGroup(context, ref, colors),
         // 桌面歌词的设置放在外观设置的最底部。
         _buildDesktopLyricGroup(context, ref, colors),
       ],
@@ -2243,7 +2242,7 @@ class _AppearanceContent extends ConsumerWidget {
     return family;
   }
 
-  /// 应用字体：导入字体文件（可多选）并选择其中之一。
+  /// 应用字体：选择内置字体 / 系统已安装字体，或导入字体文件。
   Future<void> _showAppFontSheet(
     BuildContext context,
     ThemeColors colors,
@@ -2257,142 +2256,137 @@ class _AppearanceContent extends ConsumerWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      // 弹层内容用 Consumer 包裹：导入 / 删除字体后列表能自动刷新。
+      builder: (sheetContext) => _AppFontSheet(colors: colors),
+    );
+  }
+
+  /// 歌词字号 / 字重：原播放详情页「更多 → 歌词设置」里的两项，
+  /// 已统一移到外观设置，位置在「桌面歌词」分组上方。
+  Widget _buildLyricSettingsGroup(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeColors colors,
+  ) {
+    final rate = ref.watch(lyricFontRateProvider);
+    final weight = ref.watch(lyricFontWeightProvider);
+    return SettingGroup(
+      title: '歌词设置',
+      colors: colors,
+      children: [
+        SettingRow(
+          icon: Icons.format_size,
+          title: '字体大小',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${(rate * 100).toInt()}%',
+                style: TextStyle(fontSize: 13, color: colors.textSecondary),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right, size: 18, color: colors.textHint),
+            ],
+          ),
+          colors: colors,
+          onTap: () => _showLyricFontRatePicker(context, colors),
+        ),
+        SettingDivider(colors: colors),
+        SettingRow(
+          icon: Icons.line_weight,
+          title: '字重',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$weight',
+                style: TextStyle(fontSize: 13, color: colors.textSecondary),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right, size: 18, color: colors.textHint),
+            ],
+          ),
+          colors: colors,
+          onTap: () => _showLyricFontWeightPicker(context, colors),
+        ),
+      ],
+    );
+  }
+
+  /// 歌词字体大小选择（50% ~ 200%）。
+  void _showLyricFontRatePicker(
+    BuildContext context,
+    ThemeColors colors,
+  ) {
+    final container = ProviderScope.containerOf(context);
+    showModalBottomSheet<void>(
+      useRootNavigator: true,
+      context: context,
+      sheetAnimationStyle: _settingsSheetAnimationStyle,
+      backgroundColor: colors.dialogSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
       builder: (sheetContext) => Consumer(
         builder: (context, sheetRef, _) {
-          final notifier = sheetRef.read(appFontsProvider.notifier);
-          final fonts = sheetRef.watch(appFontsProvider);
-          final selected = sheetRef.watch(appFontSelectedProvider);
+          final rate = sheetRef.watch(lyricFontRateProvider);
           return SafeArea(
-            child: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: colors.divider,
-                          borderRadius: BorderRadius.circular(2),
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: colors.divider,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    context.tr('字体大小'),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    children: [
+                      Text(
+                        '${(rate * 100).toInt()}%',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: colors.textPrimary,
                         ),
                       ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    Text(
-                      context.tr('应用字体'),
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      context.tr('导入字体文件（可多选），选择其中之一作为应用字体'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    // 内置字体（随安装包提供，无需导入）
-                    ...AppFontManager.bundledFonts.map((font) {
-                      final isDefaultFont =
-                          font.family == AppTypography.defaultFontFamily;
-                      return _buildFontOption(
-                        sheetContext,
-                        colors,
-                        title: context.tr(font.label),
-                        subtitle: isDefaultFont
-                            ? context.tr('内置字体（默认）')
-                            : context.tr('内置字体'),
-                        isSelected:
-                            (selected == null && isDefaultFont) ||
-                            selected == font.family,
-                        onTap: () async {
-                          await notifier.select(font.family);
-                          if (sheetContext.mounted) Navigator.pop(sheetContext);
-                        },
-                      );
-                    }),
-                    // 系统默认字体（未注册到引擎，用平台默认字体渲染）
-                    _buildFontOption(
-                      sheetContext,
-                      colors,
-                      title: context.tr('系统默认字体'),
-                      subtitle: context.tr('使用系统字体'),
-                      isSelected: selected == AppFontManager.systemFontFamily,
-                      onTap: () async {
-                        await notifier.select(AppFontManager.systemFontFamily);
-                        if (sheetContext.mounted) Navigator.pop(sheetContext);
-                      },
-                    ),
-                    ...fonts.map((font) {
-                      return _buildFontOption(
-                        sheetContext,
-                        colors,
-                        title: font.family,
-                        subtitle: font.fileName,
-                        isSelected: selected == font.family,
-                        onTap: () async {
-                          await notifier.select(font.family);
-                          if (sheetContext.mounted) Navigator.pop(sheetContext);
-                        },
-                        onDelete: fonts.length > 1 || selected != font.family
-                            ? () async {
-                                await notifier.remove(font);
-                              }
-                            : null,
-                      );
-                    }),
-                    const SizedBox(height: AppSpacing.sm),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: () async {
-                          final result = await FilePicker.platform.pickFiles(
-                            type: FileType.custom,
-                            allowedExtensions:
-                                AppFontManager.supportedExtensions,
-                            allowMultiple: true,
-                          );
-                          if (result == null) return;
-                          final paths = result.files
-                              .map((f) => f.path)
-                              .whereType<String>()
-                              .toList();
-                          if (paths.isEmpty) return;
-                          final count = await notifier.importFonts(paths);
-                          if (!sheetContext.mounted) return;
-                          if (count > 0) {
-                            _showSettingsMessage(
-                              sheetContext,
-                              '已导入 $count 个字体文件',
-                            );
-                          } else {
-                            _showSettingsMessage(sheetContext, '没有可导入的字体文件');
-                          }
-                        },
-                        // 与侧栏「发现」的激活态一致：主题色调暗做底、
-                        // 文字用主题色。
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: activeChipColor(colors),
-                          foregroundColor: colors.primary,
-                          side: BorderSide(
-                            color: colors.primary.withValues(alpha: 0.5),
+                      Expanded(
+                        child: Slider(
+                          value: rate.clamp(0.5, 2.0),
+                          min: 0.5,
+                          max: 2.0,
+                          divisions: 15,
+                          activeColor: colors.primary,
+                          onChanged: (v) {
+                            // 拖动中只改内存，松手再落盘。
+                            sheetRef.read(lyricFontRateProvider.notifier).state =
+                                v;
+                          },
+                          onChangeEnd: (v) => _doPersist(
+                            container,
+                            (s) => s.setLyricFontRate(v),
                           ),
                         ),
-                        icon: const Icon(Icons.file_upload_outlined, size: 18),
-                        label: Text(context.tr('导入字体文件')),
                       ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                  ],
-                ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
               ),
             ),
           );
@@ -2401,45 +2395,94 @@ class _AppearanceContent extends ConsumerWidget {
     );
   }
 
-  /// 顶部提示条。
-  void _showSettingsMessage(BuildContext context, String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.tr(message))));
-  }
-
-  Widget _buildFontOption(
+  /// 歌词字重选择。
+  void _showLyricFontWeightPicker(
     BuildContext context,
-    ThemeColors colors, {
-    required String title,
-    required String subtitle,
-    required bool isSelected,
-    required VoidCallback onTap,
-    VoidCallback? onDelete,
-  }) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      onTap: onTap,
-      leading: Icon(
-        isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
-        color: isSelected ? colors.primary : colors.textHint,
+    ThemeColors colors,
+  ) {
+    final container = ProviderScope.containerOf(context);
+    const weights = [
+      '400 正常',
+      '500 中等',
+      '600 半粗',
+      '700 粗',
+      '800 特粗',
+      '900 黑',
+    ];
+    showModalBottomSheet<void>(
+      useRootNavigator: true,
+      context: context,
+      sheetAnimationStyle: _settingsSheetAnimationStyle,
+      backgroundColor: colors.dialogSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      title: Text(
-        title,
-        style: TextStyle(fontSize: 14, color: colors.textPrimary),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(fontSize: 11, color: colors.textSecondary),
-      ),
-      trailing: onDelete == null
-          ? null
-          : IconButton(
-              onPressed: onDelete,
-              icon: Icon(Icons.delete_outline, size: 18, color: colors.error),
-              tooltip: context.tr('删除'),
+      builder: (sheetContext) => Consumer(
+        builder: (context, sheetRef, _) {
+          final current = sheetRef.watch(lyricFontWeightProvider);
+          return SafeArea(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 8),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colors.divider,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    context.tr('字重'),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ...weights.map((w) {
+                    final v = int.parse(w.split(' ')[0]);
+                    return ListTile(
+                      title: Text(
+                        context.tr(w),
+                        style: TextStyle(
+                          color: v == current
+                              ? colors.primary
+                              : colors.textPrimary,
+                        ),
+                      ),
+                      trailing: v == current
+                          ? Icon(
+                              Icons.check,
+                              size: 18,
+                              color: colors.primary,
+                            )
+                          : null,
+                      onTap: () {
+                        sheetRef
+                            .read(lyricFontWeightProvider.notifier)
+                            .state = v;
+                        _doPersist(
+                          container,
+                          (s) => s.setLyricFontWeight(v),
+                        );
+                        if (sheetContext.mounted) {
+                          Navigator.pop(sheetContext);
+                        }
+                      },
+                    );
+                  }),
+                  const SizedBox(height: 16),
+                ],
+              ),
             ),
+          );
+        },
+      ),
     );
   }
 
@@ -2546,6 +2589,352 @@ class _AppearanceContent extends ConsumerWidget {
           onChangeEnd: (v) => update((cur) => cur.copyWith(strokeWidth: v)),
         ),
       ],
+    );
+  }
+}
+
+/// 应用字体选择弹层：内置字体、系统默认字体、导入字体、系统已安装字体。
+class _AppFontSheet extends ConsumerStatefulWidget {
+  final ThemeColors colors;
+
+  const _AppFontSheet({required this.colors});
+
+  @override
+  ConsumerState<_AppFontSheet> createState() => _AppFontSheetState();
+}
+
+class _AppFontSheetState extends ConsumerState<_AppFontSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = widget.colors;
+    final fonts = ref.watch(appFontsProvider);
+    final selected = ref.watch(appFontSelectedProvider);
+    final systemFontsAsync = ref.watch(systemFontsProvider);
+    final systemFonts = systemFontsAsync.valueOrNull ?? const <String>[];
+    final normalizedQuery = _query.trim().toLowerCase();
+    final visibleSystemFonts = normalizedQuery.isEmpty
+        ? systemFonts
+        : systemFonts
+              .where((f) => f.toLowerCase().contains(normalizedQuery))
+              .toList();
+
+    Future<void> selectFamily(String? family) async {
+      await ref.read(appFontsProvider.notifier).select(family);
+      if (mounted) Navigator.of(context).pop();
+    }
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.82,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.md,
+            AppSpacing.lg,
+            AppSpacing.lg,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colors.divider,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                context.tr('应用字体'),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                context.tr('选择内置字体、系统已安装字体，或导入字体文件'),
+                style: TextStyle(fontSize: 12, color: colors.textSecondary),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Expanded(
+                child: ListView(
+                  children: [
+                    // 内置字体（随安装包提供）
+                    ...AppFontManager.bundledFonts.map((font) {
+                      final isDefaultFont =
+                          font.family == AppTypography.defaultFontFamily;
+                      final isSelected =
+                          (selected == null && isDefaultFont) ||
+                          selected == font.family;
+                      return _buildFontOption(
+                        context,
+                        colors,
+                        title: context.tr(font.label),
+                        subtitle: isDefaultFont
+                            ? context.tr('内置字体（默认）')
+                            : context.tr('内置字体'),
+                        isSelected: isSelected,
+                        onTap: () => selectFamily(font.family),
+                      );
+                    }),
+                    // 系统默认字体（未注册到引擎，用平台默认字体渲染）
+                    _buildFontOption(
+                      context,
+                      colors,
+                      title: context.tr('系统默认字体'),
+                      subtitle: context.tr('使用系统默认字体'),
+                      isSelected: selected == AppFontManager.systemFontFamily,
+                      onTap: () =>
+                          selectFamily(AppFontManager.systemFontFamily),
+                    ),
+                    // 用户导入的字体文件
+                    ...fonts.map((font) {
+                      return _buildFontOption(
+                        context,
+                        colors,
+                        title: font.family,
+                        subtitle: font.fileName,
+                        isSelected: selected == font.family,
+                        onTap: () => selectFamily(font.family),
+                        onDelete: () {
+                          ref.read(appFontsProvider.notifier).remove(font);
+                        },
+                      );
+                    }),
+                    const SizedBox(height: AppSpacing.md),
+                    Divider(height: 1, color: colors.divider),
+                    const SizedBox(height: AppSpacing.md),
+                    Row(
+                      children: [
+                        Text(
+                          context.tr('系统字体'),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (systemFontsAsync.isLoading)
+                          const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else
+                          Text(
+                            '${systemFonts.length}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.textHint,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    if (systemFontsAsync.hasError)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          context.tr('读取系统字体失败'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      )
+                    else ...[
+                      if (systemFonts.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: AppSpacing.sm,
+                          ),
+                          child: TextField(
+                            controller: _searchController,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: colors.textPrimary,
+                            ),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: context.tr('搜索系统字体'),
+                              hintStyle: TextStyle(
+                                fontSize: 13,
+                                color: colors.textHint,
+                              ),
+                              prefixIcon: Icon(
+                                Icons.search,
+                                size: 18,
+                                color: colors.textHint,
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
+                              filled: true,
+                              fillColor: colors.surface,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 10,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(
+                                  color: colors.divider,
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(
+                                  color: colors.divider,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(
+                                  color: colors.primary,
+                                ),
+                              ),
+                            ),
+                            onChanged: (v) => setState(() => _query = v),
+                          ),
+                        ),
+                      if (systemFontsAsync.isLoading)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: Text(
+                              context.tr('正在读取系统字体...'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        )
+                      else if (visibleSystemFonts.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            systemFonts.isEmpty
+                                ? context.tr('未读取到系统字体')
+                                : context.tr('没有匹配的系统字体'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        )
+                      else
+                        ...visibleSystemFonts.map((family) {
+                          return _buildFontOption(
+                            context,
+                            colors,
+                            title: family,
+                            subtitle: context.tr('系统字体'),
+                            isSelected: selected == family,
+                            onTap: () => selectFamily(family),
+                          );
+                        }),
+                    ],
+                    const SizedBox(height: AppSpacing.lg),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    final result = await FilePicker.platform.pickFiles(
+                      type: FileType.custom,
+                      allowedExtensions: AppFontManager.supportedExtensions,
+                      allowMultiple: true,
+                    );
+                    if (result == null) return;
+                    final paths = result.files
+                        .map((f) => f.path)
+                        .whereType<String>()
+                        .toList();
+                    if (paths.isEmpty) return;
+                    final count = await ref
+                        .read(appFontsProvider.notifier)
+                        .importFonts(paths);
+                    if (!mounted) return;
+                    _showMessage(
+                      count > 0 ? '已导入 $count 个字体文件' : '没有可导入的字体文件',
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: activeChipColor(colors),
+                    foregroundColor: colors.primary,
+                    side: BorderSide(
+                      color: colors.primary.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                  label: Text(context.tr('导入字体文件')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.tr(message))));
+  }
+
+  Widget _buildFontOption(
+    BuildContext context,
+    ThemeColors colors, {
+    required String title,
+    required String subtitle,
+    required bool isSelected,
+    required VoidCallback onTap,
+    VoidCallback? onDelete,
+  }) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      onTap: onTap,
+      leading: Icon(
+        isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
+        color: isSelected ? colors.primary : colors.textHint,
+      ),
+      title: Text(
+        title,
+        style: TextStyle(fontSize: 14, color: colors.textPrimary),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: TextStyle(fontSize: 11, color: colors.textSecondary),
+      ),
+      trailing: onDelete == null
+          ? null
+          : IconButton(
+              onPressed: onDelete,
+              icon: Icon(Icons.delete_outline, size: 18, color: colors.error),
+              tooltip: context.tr('删除'),
+            ),
     );
   }
 }
