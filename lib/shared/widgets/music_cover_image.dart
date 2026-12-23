@@ -19,7 +19,7 @@ import 'cover_page_scope.dart';
 /// 所有封面都走统一链路：压缩字节进 `CoverArtCache`（全 App 共用 50MB 预算、
 /// 5 worker / 队列 20 的下载池），解码图由 `CoverImageProvider`（key = URL +
 /// 解码边长）交给 Flutter ImageCache 存放；分页视图由 `CoverPageScope` 标记
-/// 页作用域，按页窗口保留/释放解码像素。
+/// 页作用域，仅当前页整页常驻 / 释放解码像素（全局最多 1 页）。
 class MusicCoverImage extends StatefulWidget {
   final String? url;
   final String? songId;

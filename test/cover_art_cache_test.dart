@@ -13,8 +13,8 @@ Uint8List _bytes(int length, [int fill = 7]) =>
 
 CoverArtCache _cache({
   int budget = 1000,
-  int maxRetainedPages = 3,
-  int maxTotalRetainedPages = 9,
+  int maxRetainedPages = 1,
+  int maxTotalRetainedPages = 1,
   Future<Uint8List?> Function(String url)? loader,
   void Function(CoverImageKey key)? evict,
   DateTime Function()? clock,
@@ -168,7 +168,7 @@ void main() {
   });
 
   group('按页保留 / 释放', () {
-    test('窗口只保留 当前页/上一页/下一页，最多三页', () {
+    test('只保留当前页，翻页立即释放上一页 / 下一页', () {
       final evicted = <CoverImageKey>[];
       final cache = _cache(evict: evicted.add);
       const k1 = CoverImageKey('https://cdn/p1.jpg', 300);
@@ -177,57 +177,72 @@ void main() {
 
       cache.setPageWindow('discover', 1);
       cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 1), k1);
+      expect(cache.pageCount, 1);
+      expect(cache.keysInScope('discover', 1), 1);
+
+      // 切到第 2 页：只保留第 2 页，第 1 页立即释放。
       cache.setPageWindow('discover', 2);
-      cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 2), k2);
-      expect(cache.pageCount, 3);
-      expect(evicted, isEmpty);
-
-      // 切到第 3 页：窗口 {2,3,4}，第 1 页被释放。
-      cache.setPageWindow('discover', 3);
       expect(evicted, [k1]);
-      expect(cache.pageCount, 3);
+      expect(cache.pageCount, 1);
+      expect(cache.keysInScope('discover', 1), 0);
 
-      // 再切到第 4 页：窗口 {3,4,5}，第 2 页被释放。
-      cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 3), k3);
-      cache.setPageWindow('discover', 4);
+      cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 2), k2);
+      // 再切到第 3 页：第 2 页立即释放，不保留上一页。
+      cache.setPageWindow('discover', 3);
       expect(evicted, containsAll([k1, k2]));
-      expect(cache.pageCount, 3);
+      expect(cache.pageCount, 1);
+      cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 3), k3);
+      expect(cache.keysInScope('discover', 3), 1);
     });
 
-    test('按页面各留三页：另一个页面进来不挤占已有页面的窗口', () {
+    test('全局只保留 1 页：另一页面的当前页进来立即释放之前的页', () {
       final evicted = <CoverImageKey>[];
       final cache = _cache(evict: evicted.add);
       const k1 = CoverImageKey('https://cdn/d1.jpg', 300);
+      const k2 = CoverImageKey('https://cdn/s1.jpg', 300);
 
       cache.setPageWindow('discover', 1);
       cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 1), k1);
+      expect(cache.pageCount, 1);
 
-      // 另一个页面（搜索结果）也占自己的三页：discover 的页不受影响。
+      // 搜索结果页展示自己的当前页：全局上限 1 页，discover 的页被释放。
       cache.setPageWindow('search.songs', 1);
-      expect(evicted, isEmpty);
-      expect(cache.pageCount, 6);
-      expect(cache.keysInScope('discover', 1), 1);
+      expect(evicted, contains(k1));
+      expect(cache.pageCount, 1);
+      expect(cache.keysInScope('discover', 1), 0);
+      cache.registerKey(const CoverScopeInfo(owner: 'search.songs', page: 1), k2);
+      expect(cache.keysInScope('search.songs', 1), 1);
     });
 
-    test('全局总上限兜底：所有页面合计超过上限时释放最旧的页', () {
+    test('总上限兜底：超过 maxTotalRetainedPages 时释放最旧的页', () {
       final evicted = <CoverImageKey>[];
-      final cache = _cache(evict: evicted.add, maxTotalRetainedPages: 4);
+      final cache = _cache(
+        evict: evicted.add,
+        maxRetainedPages: 2,
+        maxTotalRetainedPages: 2,
+      );
       const kA0 = CoverImageKey('https://cdn/a0.jpg', 300);
+      const kA1 = CoverImageKey('https://cdn/a1.jpg', 300);
 
       cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 0), kA0);
-      cache.setPageWindow('discover', 1);
-      expect(cache.pageCount, 3);
+      cache.registerKey(const CoverScopeInfo(owner: 'discover', page: 1), kA1);
+      expect(cache.pageCount, 2);
 
-      // 两个页面各 3 页 = 6 页，超过总上限 4：按登记顺序释放最旧的页。
+      // 另一个页面进来，总共 3 页 > 上限 2，释放最旧的 discover#0。
       cache.setPageWindow('search.songs', 1);
-      expect(cache.pageCount, 4);
+      expect(cache.pageCount, 2);
       expect(evicted, contains(kA0));
       expect(cache.keysInScope('discover', 0), 0);
+      expect(cache.keysInScope('discover', 1), 1);
     });
 
     test('同一张图挂在两个页上：释放一页不摘另一页还在用的图', () {
       final evicted = <CoverImageKey>[];
-      final cache = _cache(evict: evicted.add);
+      final cache = _cache(
+        evict: evicted.add,
+        maxRetainedPages: 2,
+        maxTotalRetainedPages: 2,
+      );
       const shared = CoverImageKey('https://cdn/shared.jpg', 300);
 
       cache.setPageWindow('discover', 0);
@@ -245,7 +260,7 @@ void main() {
       expect(evicted, contains(shared));
     });
 
-    test('分页窗口内整页解码像素常驻，滚出视口不释放，离开窗口才释放', () async {
+    test('当前页整页解码像素常驻，翻页或页面关闭立即释放', () async {
       final evicted = <CoverImageKey>[];
       final cache = _cache(evict: evicted.add);
       final image = await createTestImage(width: 4, height: 4);
@@ -259,22 +274,24 @@ void main() {
       cache.retainDecoded(scope: scope, key: key, completer: completer);
       await Future<void>.delayed(Duration.zero);
 
-      // 即使 widget 滚出视口 / 监听者归零、ImageCache 的 LRU 把缓存条目挤掉，
-      // retainer 仍然持有同一个 completer（不重解码）。
+      // 当前页：即使 widget 滚出视口 / 监听者归零、ImageCache 的 LRU 把缓存
+      // 条目挤掉，retainer 仍然持有同一个 completer（不重解码）。
       expect(cache.lookupRetained(key), same(completer));
       expect(cache.isRetained(key), isTrue);
       expect(cache.retainedCount, 1);
       expect(cache.keysInScope('discover', 2), 1);
 
-      // 页仍在 3 页窗口内（当前页 3，窗口 {2,3,4}）：不释放。
-      cache.setPageWindow('discover', 3);
+      // 同一页再次同步（滚动 / rebuild）：不释放。
+      cache.setPageWindow('discover', 2);
       expect(cache.lookupRetained(key), same(completer));
       expect(evicted, isEmpty);
 
-      // 离开窗口（当前页 4，窗口 {3,4,5}）：整页才释放。
-      cache.setPageWindow('discover', 4);
+      // 翻到下一页：不再保留上一页，当前页 2 立即释放。
+      cache.setPageWindow('discover', 3);
       expect(cache.lookupRetained(key), isNull);
       expect(evicted, contains(key));
+      expect(cache.retainedCount, 0);
+      expect(cache.pageCount, 1);
     });
 
     test('非分页页面不启用整页常驻', () async {
@@ -294,7 +311,7 @@ void main() {
       expect(cache.keysInScope('search.songs', 0), 1);
     });
 
-    test('releaseOwner 释放页面名下所有页', () {
+    test('releaseOwner 释放当前页（页面关闭立即释放解码像素）', () {
       final evicted = <CoverImageKey>[];
       final cache = _cache(evict: evicted.add);
       const k1 = CoverImageKey('https://cdn/a.jpg', 300);
@@ -303,7 +320,7 @@ void main() {
         const CoverScopeInfo(owner: 'search.playlists', page: 1),
         k1,
       );
-      expect(cache.pageCount, 3);
+      expect(cache.pageCount, 1);
 
       cache.releaseOwner('search.playlists');
       expect(cache.pageCount, 0);

@@ -466,6 +466,15 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
 
     // 每次进入「榜单」都重新决定默认分类：当前音源有热榜选「热榜」，没有选「所有」。
     ref.listen<DiscoverTab>(discoverTabProvider, (previous, next) {
+      // 离开歌单广场：当前页已不可见，立即释放这一页的解码像素。
+      if (previous == DiscoverTab.playlists && next != DiscoverTab.playlists) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (ref.read(discoverTabProvider) != DiscoverTab.playlists) {
+            _resetCoverScope();
+          }
+        });
+      }
       if (next == DiscoverTab.leaderboards &&
           previous != DiscoverTab.leaderboards) {
         _leaderboardCategoryPicked = false;

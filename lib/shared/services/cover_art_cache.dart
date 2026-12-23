@@ -73,11 +73,11 @@ class CoverWaitToken {
 /// * 长期常驻的是**压缩编码字节**（LRU，上限 [budgetBytes]，只按压缩字节计费）；
 /// * 被淘汰的对象放进 `_gone` 弱引用表：还有视图/在途请求持有时可以原样复活，
 ///   没有强引用时由 GC 回收；
-/// * 按「页」管理解码像素：登记每页用到的 `(url, decodeSide)`，每个页面
-///   （owner）最多保留 [maxRetainedPages] 页，所有页面合计最多
-///   [maxTotalRetainedPages] 页；窗口内的分页页整页常驻（见
-///   [CoverDecodedRetainer]），窗口外的页 evict 解码图（压缩字节仍在 LRU 里，
-///   滚回来直接重解码）。
+/// * 按「页」管理解码像素：登记每页用到的 `(url, decodeSide)`，只保留**当前页**
+///   的解码像素（不再保留上一页 / 下一页，页面关闭时由 [releaseOwner] 立即
+///   释放）；全局合计最多 [maxTotalRetainedPages] 页（默认 1 页）。当前页
+///   整页常驻（见 [CoverDecodedRetainer]），滚出视口也不释放；离开当前页 /
+///   页面关闭时 evict 解码图（压缩字节仍在 LRU 里，滚回来直接重解码）。
 class CoverArtCache {
   CoverArtCache({
     this.budgetBytes = defaultBudgetBytes,
@@ -98,8 +98,8 @@ class CoverArtCache {
        _clock = clock ?? DateTime.now;
 
   static const int defaultBudgetBytes = 50 << 20;
-  static const int defaultMaxRetainedPages = 3;
-  static const int defaultMaxTotalRetainedPages = 9;
+  static const int defaultMaxRetainedPages = 1;
+  static const int defaultMaxTotalRetainedPages = 1;
 
   /// 单张封面允许的最小字节数（更小的基本是错误页 / 空响应）。
   static const int minBytes = 100;
@@ -117,10 +117,10 @@ class CoverArtCache {
   /// 压缩字节总预算（只累加压缩字节，不含解码像素）。
   final int budgetBytes;
 
-  /// 每个页面（owner）保留多少页（默认当前页 / 上一页 / 下一页）。
+  /// 每个页面（owner）保留多少页（默认仅当前页 1 页）。
   final int maxRetainedPages;
 
-  /// 所有页面合计最多保留多少页（多个页面同时存活时的全局兜底）。
+  /// 所有页面合计最多保留多少页（默认全局仅 1 页）。
   final int maxTotalRetainedPages;
 
   final CoverLoadScheduler scheduler;
@@ -467,12 +467,13 @@ class CoverArtCache {
 
   static String _scopeId(String owner, int page) => '$owner#$page';
 
-  /// 切换分页时调用：只保留 `{page-1, page, page+1}`（每个页面最多
-/// [maxRetainedPages] 页），其余页立刻释放解码像素。其它页面（owner）的
-/// 窗口不受影响，只有超过全局上限 [maxTotalRetainedPages] 时才释放最旧的页。
+  /// 切换分页时调用：**只保留当前页**（不再保留上一页 / 下一页），其余页立刻
+  /// 释放解码像素；全局同时只保留 [maxTotalRetainedPages] 页（默认 1 页），
+  /// 另一个页面（owner）开始展示当前页时会释放之前页面的解码像素。
   void setPageWindow(String owner, int page, {bool paginated = true}) {
-    final desired = <int>[if (page - 1 >= 0) page - 1, page, page + 1];
+    final desired = <int>[page];
 
+    // 同一页面的其它页（上一页 / 下一页）立刻释放解码像素。
     final stale = <String>[];
     for (final entry in _pageScopes.entries) {
       if (entry.value.owner == owner && !desired.contains(entry.value.page)) {
@@ -483,12 +484,8 @@ class CoverArtCache {
       _releaseScope(id);
     }
 
-    // 让窗口内的页成为最近使用；当前页最后 touch（最不容易被挤出）。
-    final touchOrder = <int>[
-      ...desired.where((p) => p != page),
-      page,
-    ];
-    for (final p in touchOrder) {
+    // 当前页成为最近使用，全局上限只保留这一页。
+    for (final p in desired) {
       final id = _scopeId(owner, p);
       final ledger =
           _pageScopes.remove(id) ?? _PageLedger(owner, p, paginated);

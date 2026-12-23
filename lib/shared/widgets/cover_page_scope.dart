@@ -8,7 +8,8 @@ import '../services/cover_image_key.dart';
 /// [owner] 页面标识：`discover.playlists` / `search.songs` / `search.playlists`
 /// / `search.albums` / `search.artists` / `playlist.<id>` …
 /// [page] 该视图的数据分页索引；不分页的整屏列表固定为 0。
-/// [paginated] 分页视图为 true：窗口内的整页解码像素常驻（滚出视口也不释放）。
+/// [paginated] 分页视图为 true：当前页的整页解码像素常驻（滚出视口也不释放），
+/// 翻页或页面关闭时立即释放；全局最多只保留 1 页的解码像素。
 class CoverPageScope extends InheritedWidget {
   const CoverPageScope({
     super.key,
