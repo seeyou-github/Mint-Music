@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' as io;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -13,7 +12,10 @@ import '../../features/player/application/play_progress_providers.dart';
 import '../../features/player/domain/models/song.dart';
 import '../../features/settings/application/settings_providers.dart';
 import '../../shared/services/app_image_cache.dart';
+import '../../shared/services/cover_art_cache.dart';
 import '../../shared/services/cover_fetcher.dart';
+import 'cover_image_provider.dart';
+import 'cover_page_scope.dart';
 import '../../features/plugin/application/music_source_manager.dart';
 import '../../features/plugin/domain/plugin_types.dart';
 import '../../features/plugin/application/plugin_providers.dart';
@@ -848,8 +850,8 @@ class _SongCoverState extends State<_SongCover> {
   /// 当前显示 / 正在尝试的地址（解码失败、兜底取图时用）。
   String? _url;
 
-  /// 已下载到本地缓存的文件；为 null 时显示占位图。
-  io.File? _file;
+  /// 压缩字节已就绪（由 CoverArtCache 提供），可以交给 CoverImageProvider 解码。
+  bool _ready = false;
 
   /// 本轮加载里已经确认不可用的地址（交给 getPic 时排除，避免又拿回同一个）。
   final Set<String> _failedUrls = <String>{};
@@ -891,7 +893,7 @@ class _SongCoverState extends State<_SongCover> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.song.id != widget.song.id ||
         oldWidget.initialUrl != widget.initialUrl) {
-      _file = null;
+      _ready = false;
       _url = widget.initialUrl;
       _failedUrls.clear();
       // _brokenUrls 是跨实例共享的全局集合，换歌时不能清（清了等于让已经
@@ -980,12 +982,12 @@ class _SongCoverState extends State<_SongCover> {
           await _wait(_retryDelay);
           if (!_isCurrent(seq)) return false;
         }
-        final file = await _fetch(url, attempt);
+        final ok = await _fetch(url, attempt);
         if (!_isCurrent(seq)) return false;
-        if (file != null) {
+        if (ok) {
           setState(() {
             _url = url;
-            _file = file;
+            _ready = true;
           });
           return true;
         }
@@ -995,42 +997,26 @@ class _SongCoverState extends State<_SongCover> {
     return false;
   }
 
-  Future<io.File?> _fetch(String url, int attempt) async {
+  Future<bool> _fetch(String url, int attempt) async {
     try {
-      final headers = CoverFetcher.headersFor(url, retry: attempt > 0);
-      final file = attempt == 0
-          // 先走缓存：已经下载过的封面直接读取，不发请求。
-          ? await AppImageCache.manager
-                .getSingleFile(url, headers: headers ?? const {})
-                .timeout(_downloadTimeout)
-          // 上一次可能卡在同一个下载上：强制重新请求，不再复用那条挂住的连接。
-          : (await AppImageCache.manager
-                    .downloadFile(url, authHeaders: headers, force: true)
-                    .timeout(_downloadTimeout))
-                .file;
-      final local = io.File(file.path);
-      final exists = await local.exists();
-      final size = exists ? await local.length() : 0;
-      if (!exists || size < 100) {
-        // 缓存里存的是错误页 / 空文件（或文件已被缓存清理删掉）：
-        // 删掉索引，别让下次直接复用它。
-        await _removeFromCache(url);
-        // 文件确实在、只是内容过小 → 这个地址本身给的就是错误页 / 空响应，
-        // 标 broken，其它行不必再试；文件只是不存在（缓存被清）不算。
-        if (exists) _markBroken(url);
-        return null;
+      if (attempt > 0) {
+        // 上一次可能卡在同一个下载上 / 磁盘缓存里是坏文件：删掉重新来。
+        await AppImageCache.remove(url);
       }
-      return local;
+      // 统一走全 App 共用缓存 + 5 worker / 队列 20 的下载池；先查内存/磁盘。
+      final art = await CoverArtCache.instance
+          .obtain(url, force: attempt > 0)
+          .timeout(_downloadTimeout);
+      return art.encoded.length >= 100;
     } catch (e) {
       debugPrint('[SongListItem] 封面加载失败: $url - $e');
-      return null;
+      return false;
     }
   }
 
   Future<void> _removeFromCache(String url) async {
-    try {
-      await AppImageCache.manager.removeFile(url);
-    } catch (_) {}
+    CoverArtCache.instance.removeEncoded(url);
+    await AppImageCache.remove(url);
   }
 
   /// 下载成功但解码失败：缓存文件坏了，删掉它并换下一个候选地址重新加载。
@@ -1038,15 +1024,19 @@ class _SongCoverState extends State<_SongCover> {
     if (url == null || _brokenUrls.contains(url) || url != _url) return;
     _markBroken(url);
     _failedUrls.add(url);
-    setState(() => _file = null);
+    setState(() => _ready = false);
     unawaited(_removeFromCache(url));
     _startLoad(widget.initialUrl);
   }
 
   @override
   Widget build(BuildContext context) {
-    final file = _file;
     final url = _url;
+    final ready = _ready && url != null;
+    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
+    // 44px 封面按 卡片宽 × dpr 解码，夹在 [64, 300]（dpr=1/2/3 → 64/88/132）。
+    final decodeSide = coverDecodeSideFor(44, dpr);
+    final scope = CoverPageScope.maybeOf(context)?.info;
     return Container(
       width: 44,
       height: 44,
@@ -1056,15 +1046,17 @@ class _SongCoverState extends State<_SongCover> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.sm),
-        child: file == null
+        child: !ready
             ? _buildPlaceholder()
-            : Image.file(
-                file,
+            : Image(
+                image: CoverImageProvider(
+                  url,
+                  decodeSide: decodeSide,
+                  scope: scope,
+                ),
                 width: 44,
                 height: 44,
                 fit: BoxFit.cover,
-                cacheWidth: 132,
-                cacheHeight: 132,
                 gaplessPlayback: true,
                 filterQuality: FilterQuality.low,
                 // 解码要一两帧时间，这期间继续显示占位图，避免封面位置闪一下空白。

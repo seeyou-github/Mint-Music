@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -232,6 +234,48 @@ class CoverFetcher {
     // 也要能命中，避免明明有缓存却又去走一遍网络。
     add(original);
     return result;
+  }
+
+  /// 响应体本身就是一行图片地址时，取出那个地址。
+  ///
+  /// 只认「短 + 单行 + 以 http(s):// 开头 + 不含 `<`」的响应，避免把错误页 /
+  /// JSON 误当成地址（酷我 `artistpicserver.kuwo.cn/pic.web` 就是这种接口）。
+  static String? extractImageUrlFromBody(Uint8List bytes) {
+    if (bytes.isEmpty || bytes.length > 512) return null;
+    String text;
+    try {
+      text = utf8.decode(bytes).trim();
+    } catch (_) {
+      return null;
+    }
+    if (text.length < 12 || text.length > 512) return null;
+    if (!text.startsWith('http://') && !text.startsWith('https://')) {
+      return null;
+    }
+    if (text.contains('<') || text.contains(RegExp(r'\s'))) return null;
+    return text;
+  }
+
+  /// 取「响应体是一行图片地址」的封面：按文本里的地址再下载一次。
+  ///
+  /// 普通图片接口不适用；调用方在 [fetch] 返回 null 后再试这一条。
+  static Future<Uint8List?> fetchFollowingTextUrl(String url) async {
+    final needsReferer = url.contains('music.126.net');
+    final dio = needsReferer ? _refererDio : _plainDio;
+    try {
+      final response = await dio
+          .get<List<int>>(url, options: Options(responseType: ResponseType.bytes))
+          .timeout(const Duration(seconds: 10));
+      final data = response.data;
+      if (data == null || data.isEmpty) return null;
+      final inner = extractImageUrlFromBody(Uint8List.fromList(data));
+      if (inner == null) return null;
+      debugPrint('[CoverFetcher] 响应是文本地址，改用 $inner');
+      return await fetch(inner);
+    } catch (e) {
+      debugPrint('[CoverFetcher] 文本地址跟随失败 ($url): $e');
+      return null;
+    }
   }
 
   static Future<Uint8List?> _download(String url) async {

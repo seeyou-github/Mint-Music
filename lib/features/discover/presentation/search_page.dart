@@ -14,6 +14,8 @@ import '../../../shared/widgets/collection_card.dart';
 import '../../../shared/widgets/cover_badge.dart';
 import '../../../shared/pagination/grid_page_rows.dart';
 import '../../../shared/pagination/page_slicer.dart';
+import '../../../shared/services/cover_art_cache.dart';
+import '../../../shared/widgets/cover_page_scope.dart';
 import '../../../shared/widgets/load_more_footer.dart';
 import '../../../shared/widgets/page_bar.dart';
 import '../../../shared/widgets/music_cover_image.dart';
@@ -66,6 +68,39 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final PageSlicer _playlistPager = PageSlicer(pageSize: _resultPageRows);
   final PageSlicer _albumPager = PageSlicer(pageSize: _resultPageRows);
   final PageSlicer _artistPager = PageSlicer(pageSize: _resultPageRows);
+
+  // ---- 封面缓存页作用域（按页保留解码像素）----
+  static const String _coverScopeSongs = 'search.songs';
+  static const String _coverScopePlaylists = 'search.playlists';
+  static const String _coverScopeAlbums = 'search.albums';
+  static const String _coverScopeArtists = 'search.artists';
+  final Map<String, String> _coverScopeTokens = <String, String>{};
+
+  /// 结果列表 build 时调用：同一页不重复同步；换搜索词 / 换页时更新窗口。
+  void _syncCoverWindow(String owner, int page, String query) {
+    final token = '$query#$page';
+    if (_coverScopeTokens[owner] == token) return;
+    final previous = _coverScopeTokens[owner];
+    final queryChanged = previous != null && !previous.startsWith('$query#');
+    _coverScopeTokens[owner] = token;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (queryChanged) CoverArtCache.instance.resetOwner(owner);
+      CoverArtCache.instance.setPageWindow(owner, page, paginated: true);
+    });
+  }
+
+  void _releaseCoverScopes() {
+    _coverScopeTokens.clear();
+    for (final owner in const [
+      _coverScopeSongs,
+      _coverScopePlaylists,
+      _coverScopeAlbums,
+      _coverScopeArtists,
+    ]) {
+      CoverArtCache.instance.releaseOwner(owner);
+    }
+  }
 
   /// 补齐一页时最多再续拉几页。
   ///
@@ -146,6 +181,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    _releaseCoverScopes();
     _debounceTimer?.cancel();
     _controller.dispose();
     _focusNode.dispose();
@@ -1415,7 +1451,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ? bottomInset + SongBatchActionBar.height + batchBarInset
             : AppSpacing.sm,
       ),
-      child: CustomScrollView(
+      child: CoverPageScope(
+        owner: _coverScopeSongs,
+        page: _songPager.page,
+        paginated: true,
+        child: CustomScrollView(
         controller: _resultsScrollController,
         cacheExtent: 360,
         slivers: [
@@ -1492,9 +1532,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
           // 分页条：内容不满一屏时贴到底部，满一屏时跟在列表后面。
           if (!selecting) PageBarFooterSliver(child: footer),
-        ],
+          ],
+        ),
       ),
     );
+    _syncCoverWindow(_coverScopeSongs, _songPager.page, state.query);
     return list;
   }
 
@@ -1702,42 +1744,70 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         unawaited(_ensureCollectionPage(type));
       });
     }
-    return _buildPagedGrid(
-      sliver: SliverPadding(
-        padding: EdgeInsets.symmetric(
-          horizontal: ResponsiveLayout.horizontalPadding(context),
-          vertical: AppSpacing.lg,
-        ),
-        sliver: SliverGrid(
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: crossAxisCount,
-            mainAxisSpacing: isTablet ? 16 : AppSpacing.md,
-            crossAxisSpacing: isTablet ? 16 : AppSpacing.md,
-            childAspectRatio: isTablet ? 0.88 : 0.82,
-          ),
-          delegate: SliverChildBuilderDelegate(
-            (context, index) => floatingCard(
-              colors: colors,
-              radius: AppRadius.md,
-              child: CollectionCard(colors: colors, item: visible[index]),
+    final owner = type == CollectionType.album
+        ? _coverScopeAlbums
+        : _coverScopeArtists;
+    final horizontalPadding = ResponsiveLayout.horizontalPadding(context);
+    final spacing = isTablet ? 16.0 : AppSpacing.md;
+    _syncCoverWindow(owner, pager.page, state.query);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cellWidth = crossAxisCount > 0
+            ? (constraints.maxWidth -
+                      horizontalPadding * 2 -
+                      spacing * (crossAxisCount - 1)) /
+                  crossAxisCount
+            : 0.0;
+        // 解码边长按 卡片宽 × dpr 取值，上限 300。
+        final decodeSide = coverDecodeSide(context, cellWidth);
+        return CoverPageScope(
+          owner: owner,
+          page: pager.page,
+          paginated: true,
+          child: _buildPagedGrid(
+            sliver: SliverPadding(
+              padding: EdgeInsets.symmetric(
+                horizontal: horizontalPadding,
+                vertical: AppSpacing.lg,
+              ),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: crossAxisCount,
+                  mainAxisSpacing: spacing,
+                  crossAxisSpacing: spacing,
+                  childAspectRatio: isTablet ? 0.88 : 0.82,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => floatingCard(
+                    colors: colors,
+                    radius: AppRadius.md,
+                    child: CollectionCard(
+                      colors: colors,
+                      item: visible[index],
+                      decodeSide: decodeSide,
+                    ),
+                  ),
+                  childCount: visible.length,
+                ),
+              ),
             ),
-            childCount: visible.length,
+            footer: _buildPagerFooter(
+              colors: colors,
+              pager: pager,
+              loaded: state.results.length,
+              hasMore: state.hasMore,
+              total: state.total,
+              loading: state.loadingMore,
+              error: state.loadMoreError,
+              onRetry: () => unawaited(
+                ref.read(collectionSearchProvider(type).notifier).retryLoadMore(),
+              ),
+              onPage: (page) =>
+                  unawaited(_goToCollectionPage(type, page)),
+            ),
           ),
-        ),
-      ),
-      footer: _buildPagerFooter(
-        colors: colors,
-        pager: pager,
-        loaded: state.results.length,
-        hasMore: state.hasMore,
-        total: state.total,
-        loading: state.loadingMore,
-        error: state.loadMoreError,
-        onRetry: () => unawaited(
-          ref.read(collectionSearchProvider(type).notifier).retryLoadMore(),
-        ),
-        onPage: (page) => unawaited(_goToCollectionPage(type, page)),
-      ),
+        );
+      },
     );
   }
 
@@ -1784,42 +1854,67 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       });
     }
 
-    return _buildPagedGrid(
-      sliver: SliverPadding(
-        padding: EdgeInsets.symmetric(
-          horizontal: ResponsiveLayout.horizontalPadding(context),
-          vertical: AppSpacing.lg,
-        ),
-        sliver: SliverGrid(
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: crossAxisCount,
-            mainAxisSpacing: isTablet ? 16 : AppSpacing.md,
-            crossAxisSpacing: isTablet ? 16 : AppSpacing.md,
-            childAspectRatio: isTablet ? 0.88 : 0.82,
-          ),
-          delegate: SliverChildBuilderDelegate((context, index) {
-            final playlist = visible[index];
-            return floatingCard(
+    final horizontalPadding = ResponsiveLayout.horizontalPadding(context);
+    final spacing = isTablet ? 16.0 : AppSpacing.md;
+    _syncCoverWindow(_coverScopePlaylists, _playlistPager.page, state.query);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cellWidth = crossAxisCount > 0
+            ? (constraints.maxWidth -
+                      horizontalPadding * 2 -
+                      spacing * (crossAxisCount - 1)) /
+                  crossAxisCount
+            : 0.0;
+        // 解码边长按 卡片宽 × dpr 取值，上限 300。
+        final decodeSide = coverDecodeSide(context, cellWidth);
+        return CoverPageScope(
+          owner: _coverScopePlaylists,
+          page: _playlistPager.page,
+          paginated: true,
+          child: _buildPagedGrid(
+            sliver: SliverPadding(
+              padding: EdgeInsets.symmetric(
+                horizontal: horizontalPadding,
+                vertical: AppSpacing.lg,
+              ),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: crossAxisCount,
+                  mainAxisSpacing: spacing,
+                  crossAxisSpacing: spacing,
+                  childAspectRatio: isTablet ? 0.88 : 0.82,
+                ),
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final playlist = visible[index];
+                  return floatingCard(
+                    colors: colors,
+                    radius: AppRadius.lg,
+                    child: _buildPlaylistSearchCard(
+                      colors,
+                      playlist,
+                      index,
+                      decodeSide,
+                    ),
+                  );
+                }, childCount: visible.length),
+              ),
+            ),
+            footer: _buildPagerFooter(
               colors: colors,
-              radius: AppRadius.lg,
-              child: _buildPlaylistSearchCard(colors, playlist, index),
-            );
-          }, childCount: visible.length),
-        ),
-      ),
-      footer: _buildPagerFooter(
-        colors: colors,
-        pager: _playlistPager,
-        loaded: state.playlists.length,
-        hasMore: state.hasMore,
-        total: state.total,
-        loading: state.isLoadingMore,
-        error: state.loadMoreError,
-        onRetry: () => unawaited(
-          ref.read(playlistSearchControllerProvider.notifier).retryLoadMore(),
-        ),
-        onPage: (page) => unawaited(_goToPlaylistPage(page)),
-      ),
+              pager: _playlistPager,
+              loaded: state.playlists.length,
+              hasMore: state.hasMore,
+              total: state.total,
+              loading: state.isLoadingMore,
+              error: state.loadMoreError,
+              onRetry: () => unawaited(
+                ref.read(playlistSearchControllerProvider.notifier).retryLoadMore(),
+              ),
+              onPage: (page) => unawaited(_goToPlaylistPage(page)),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1840,6 +1935,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     ThemeColors colors,
     Playlist playlist,
     int index,
+    int decodeSide,
   ) {
     return GestureDetector(
       onTap: () {
@@ -1873,6 +1969,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     child: MusicCoverImage(
                       url: playlist.coverUrl,
                       fit: BoxFit.cover,
+                      decodeSide: decodeSide,
                       errorWidget: Icon(
                         Icons.music_note,
                         size: 40,

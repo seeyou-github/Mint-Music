@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../../features/player/domain/models/song.dart';
 import 'cache_paths.dart';
-import 'cover_memory_cache.dart';
+import 'cover_art_cache.dart';
 
 /// 统一的封面缓存服务，管理内存 LRU 缓存和磁盘持久化缓存。
 /// 解决 QueryArtworkWidget 每次独立查询 MediaStore 导致的加载缓慢问题。
@@ -19,8 +19,19 @@ class CoverCacheService {
 
   final OnAudioQuery _audioQuery = OnAudioQuery();
 
-  /// 内存 LRU 缓存：songId → 封面字节数据（与网络封面共用一份字节预算）
-  static final CoverMemoryCache _memCache = CoverMemoryCache.instance;
+  /// 本地封面在统一封面缓存里的 key 前缀（与网络封面共用一份 50MB 预算）。
+  static const String _memoryPrefix = 'local:';
+
+  static String _memoryKey(String songId) => '$_memoryPrefix$songId';
+
+  Uint8List? _memGet(String songId) =>
+      CoverArtCache.instance.peekEncoded(_memoryKey(songId));
+
+  void _memPut(String songId, Uint8List bytes) =>
+      CoverArtCache.instance.putEncoded(_memoryKey(songId), bytes);
+
+  void _memRemove(String songId) =>
+      CoverArtCache.instance.removeEncoded(_memoryKey(songId));
 
   /// 磁盘缓存目录（懒初始化）
   Directory? _cacheDir;
@@ -46,14 +57,10 @@ class CoverCacheService {
   }
 
   /// 从内存缓存获取封面字节
-  Uint8List? getFromMemCache(String songId) {
-    return _memCache.get(songId);
-  }
+  Uint8List? getFromMemCache(String songId) => _memGet(songId);
 
   /// 将封面字节放入内存缓存
-  void _putMemCache(String songId, Uint8List bytes) {
-    _memCache.put(songId, bytes);
-  }
+  void _putMemCache(String songId, Uint8List bytes) => _memPut(songId, bytes);
 
   /// 获取封面字节数据（内存 → 磁盘 → MediaStore 提取 → 保存）。
   /// [songId] 歌曲唯一 ID
@@ -217,7 +224,7 @@ class CoverCacheService {
 
   /// 使特定歌曲的缓存失效
   void invalidate(String songId) {
-    _memCache.remove(songId);
+    CoverArtCache.instance.invalidate(_memoryKey(songId));
     _diskPath(songId).then((path) {
       File(path).exists().then((exists) {
         if (exists) File(path).delete();
@@ -237,7 +244,7 @@ class CoverCacheService {
       final bytes = getFromMemCache(oldSongId);
       if (bytes != null) {
         _putMemCache(newSongId, bytes);
-        _memCache.remove(oldSongId);
+        _memRemove(oldSongId);
       }
       final oldFile = File(await _diskPath(oldSongId));
       if (!await oldFile.exists()) return;
@@ -279,7 +286,7 @@ class CoverCacheService {
         if (live.contains(songId)) continue;
         try {
           await entity.delete();
-          _memCache.remove(songId);
+          CoverArtCache.instance.invalidate(_memoryKey(songId));
           removed++;
         } catch (_) {
           // 单个文件删不掉（被占用）就留给下次扫描。
@@ -296,7 +303,7 @@ class CoverCacheService {
 
   /// 清除所有缓存
   Future<void> clearAll() async {
-    _memCache.clear();
+    CoverArtCache.instance.invalidateLocalKeys();
     try {
       final dir = await _getCacheDir();
       if (await dir.exists()) {

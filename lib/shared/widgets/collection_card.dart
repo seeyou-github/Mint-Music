@@ -14,10 +14,18 @@ import 'music_cover_image.dart';
 ///
 /// 外层仍由调用方套 [floatingCard] 提供阴影 / 边框，这里只负责卡片内容。
 class CollectionCard extends StatelessWidget {
-  const CollectionCard({super.key, required this.colors, required this.item});
+  const CollectionCard({
+    super.key,
+    required this.colors,
+    required this.item,
+    this.decodeSide,
+  });
 
   final ThemeColors colors;
   final SearchCollection item;
+
+  /// 封面解码边长（按 卡片宽 × dpr，上限 300）；不传时组件按自身规则取。
+  final int? decodeSide;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +58,7 @@ class CollectionCard extends StatelessWidget {
                     child: MusicCoverImage(
                       url: item.coverUrl,
                       fit: BoxFit.cover,
+                      decodeSide: decodeSide,
                       errorWidget: Container(
                         color: colors.surfaceVariant,
                         child: Icon(

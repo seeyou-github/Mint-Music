@@ -37,14 +37,9 @@ void main() async {
     debugPrint = (String? message, {int? wrapWidth}) {};
   }
 
-  // 解码图缓存。全平台统一 128MB / 200 张：
-  // 48MB 旧上限下很快就顶到 47MB，之后每滚一屏都要淘汰 + 重新解码封面，
-  // 长列表滚动就会一顿一顿的。移动端现在同样按 128MB 给——封面解码后的
-  // 常驻占用本来就远小于这个上限，只在大歌单连续滚动时才会用满，
-  // 换来的是不再反复淘汰重解码。
-  PaintingBinding.instance.imageCache.maximumSize = 200;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
-
+  // 注：不再给 PaintingBinding.instance.imageCache 设置 128MB / 200 张的上限。
+  // 封面解码像素改由 CoverArtCache 按页保留（当前页 / 上一页 / 下一页，最多 3 页），
+  // 窗口内的整页常驻、窗口外主动释放；ImageCache 默认值仅作为安全网，不再需要调大。
   HttpOverrides.global = _NeteaseImageHttpOverrides();
 
   // 目录结构（`AppData\config\setting`、`config\db`、`config\plugin`、

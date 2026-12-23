@@ -18,6 +18,8 @@ import '../../../shared/widgets/cover_badge.dart';
 import '../../radio/presentation/radio_panel.dart';
 import '../../../shared/pagination/grid_page_rows.dart';
 import '../../../shared/pagination/page_slicer.dart';
+import '../../../shared/services/cover_art_cache.dart';
+import '../../../shared/widgets/cover_page_scope.dart';
 import '../../../shared/widgets/music_cover_image.dart';
 import '../../../shared/widgets/page_bar.dart';
 import '../../../shared/widgets/load_more_footer.dart';
@@ -114,6 +116,30 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
   final PageSlicer _playlistPager = PageSlicer(pageSize: _playlistPageRows);
   final PageSlicer _leaderboardPager = PageSlicer(pageSize: _playlistPageRows);
   final ScrollController _leaderboardScrollController = ScrollController();
+
+  /// 歌单广场封面缓存页作用域（按页保留解码像素）。
+  static const String _coverScopeOwner = 'discover.playlists';
+  int? _coverWindowPage;
+
+  void _scheduleCoverWindowSync(int page) {
+    if (_coverWindowPage == page) return;
+    _coverWindowPage = page;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = _coverWindowPage;
+      if (current == null) return;
+      CoverArtCache.instance.setPageWindow(
+        _coverScopeOwner,
+        current,
+        paginated: true,
+      );
+    });
+  }
+
+  void _resetCoverScope() {
+    _coverWindowPage = null;
+    CoverArtCache.instance.resetOwner(_coverScopeOwner);
+  }
 
   /// 正在为某一页补数据。
   bool _pagingLoading = false;
@@ -274,6 +300,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
 
   @override
   void dispose() {
+    CoverArtCache.instance.releaseOwner(_coverScopeOwner);
     _tabAnim.dispose();
     _categoryBarAnim.dispose();
     _tabOffsetX.dispose();
@@ -1754,6 +1781,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
     _pagingGeneration++;
     _pagingLoading = false;
     _playlistPager.reset();
+    _resetCoverScope();
     _autoEnsureRounds = 0;
     ref.read(activeTagIdProvider.notifier).state = '';
     ref.read(activeCategoryNameProvider.notifier).state = '热门';
@@ -1799,6 +1827,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
     _pagingGeneration++;
     _pagingLoading = false;
     _playlistPager.reset();
+    _resetCoverScope();
     _autoEnsureRounds = 0;
     ref.read(activeTagIdProvider.notifier).state = tagId;
     ref.read(activeCategoryNameProvider.notifier).state = name;
@@ -1849,85 +1878,117 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
       });
     }
 
-    return CustomScrollView(
-      controller: controller,
-      // 下一屏预览没有 controller：不要继承外层 PrimaryScrollController，
-      // 由 ScrollView 自建，否则两页会抢同一个。
-      primary: controller == null ? false : null,
-      cacheExtent: 360,
-      slivers: [
-        SliverPadding(
-          padding: EdgeInsets.only(
-            left: ResponsiveLayout.horizontalPadding(context),
-            right: ResponsiveLayout.horizontalPadding(context),
-            top: 0,
-            bottom: AppSpacing.md,
-          ),
-          sliver: SliverGrid(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: crossAxisCount,
-              mainAxisSpacing: isTablet ? 16 : AppSpacing.md,
-              crossAxisSpacing: isTablet ? 16 : AppSpacing.md,
-              childAspectRatio: isTablet ? 0.88 : 0.82,
-            ),
-            delegate: SliverChildBuilderDelegate((context, index) {
-              final playlist = visible[index];
-              return RepaintBoundary(
-                child: floatingCard(
-                  colors: colors,
-                  radius: AppRadius.lg,
-                  child: _buildPlaylistCard(colors, playlist, index),
+    final horizontalPadding = ResponsiveLayout.horizontalPadding(context);
+    final spacing = isTablet ? 16.0 : AppSpacing.md;
+    _scheduleCoverWindowSync(_playlistPager.page);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cellWidth = crossAxisCount > 0
+            ? (constraints.maxWidth -
+                      horizontalPadding * 2 -
+                      spacing * (crossAxisCount - 1)) /
+                  crossAxisCount
+            : 0.0;
+        // 解码边长按 卡片宽 × dpr 取值，上限 300。
+        final decodeSide = coverDecodeSide(context, cellWidth);
+        return CoverPageScope(
+          owner: _coverScopeOwner,
+          page: _playlistPager.page,
+          paginated: true,
+          child: CustomScrollView(
+            controller: controller,
+            // 下一屏预览没有 controller：不要继承外层 PrimaryScrollController，
+            // 由 ScrollView 自建，否则两页会抢同一个。
+            primary: controller == null ? false : null,
+            cacheExtent: 360,
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.only(
+                  left: horizontalPadding,
+                  right: horizontalPadding,
+                  top: 0,
+                  bottom: AppSpacing.md,
                 ),
-              );
-            }, childCount: visible.length),
-          ),
-        ),
-        // 分页条：内容不满一屏时贴到底部，满一屏时跟在网格后面。
-        // 自身会避开迷你播放器。
-        PageBarFooterSliver(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (notifier.loadingMore || _pagingLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
-                  child: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: crossAxisCount,
+                    mainAxisSpacing: spacing,
+                    crossAxisSpacing: spacing,
+                    childAspectRatio: isTablet ? 0.88 : 0.82,
                   ),
-                ),
-              if (notifier.loadMoreError != null)
-                LoadMoreFooter(
-                  status: LoadMoreStatus.error,
-                  colors: colors,
-                  message: notifier.loadMoreError,
-                  onRetry: () async {
-                    await notifier.fetchPlaylists(
-                      sortId: 'hot',
-                      tagId: ref.read(activeTagIdProvider),
-                      sourceId: ref.read(discoverSourceIdProvider),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final playlist = visible[index];
+                    return RepaintBoundary(
+                      child: floatingCard(
+                        colors: colors,
+                        radius: AppRadius.lg,
+                        child: _buildPlaylistCard(
+                          colors,
+                          playlist,
+                          index,
+                          decodeSide,
+                        ),
+                      ),
                     );
-                    if (mounted) await _ensurePlaylistPage();
-                  },
+                  }, childCount: visible.length),
                 ),
-              PageBar(
-                currentPage: _playlistPager.page,
-                pageCount: pageCount,
-                loading: notifier.loadingMore || _pagingLoading,
-                docked: true,
-                // 没拿到总数、也还没翻到末尾：最后一页是猜的，不写成具体页码。
-                lastPageKnown: notifier.noMore || notifier.total != null,
-                onChanged: (page) => unawaited(_goToPlaylistPage(page)),
+              ),
+              // 分页条：内容不满一屏时贴到底部，满一屏时跟在网格后面。
+              // 自身会避开迷你播放器。
+              PageBarFooterSliver(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (notifier.loadingMore || _pagingLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    if (notifier.loadMoreError != null)
+                      LoadMoreFooter(
+                        status: LoadMoreStatus.error,
+                        colors: colors,
+                        message: notifier.loadMoreError,
+                        onRetry: () async {
+                          await notifier.fetchPlaylists(
+                            sortId: 'hot',
+                            tagId: ref.read(activeTagIdProvider),
+                            sourceId: ref.read(discoverSourceIdProvider),
+                          );
+                          if (mounted) await _ensurePlaylistPage();
+                        },
+                      ),
+                    PageBar(
+                      currentPage: _playlistPager.page,
+                      pageCount: pageCount,
+                      loading: notifier.loadingMore || _pagingLoading,
+                      docked: true,
+                      // 没拿到总数、也还没翻到末尾：最后一页是猜的，不写成具体页码。
+                      lastPageKnown: notifier.noMore || notifier.total != null,
+                      onChanged: (page) =>
+                          unawaited(_goToPlaylistPage(page)),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 
-  Widget _buildPlaylistCard(ThemeColors colors, Playlist playlist, int index) {
+  Widget _buildPlaylistCard(
+    ThemeColors colors,
+    Playlist playlist,
+    int index,
+    int decodeSide,
+  ) {
     return GestureDetector(
       onTap: () {
         context.push('/playlist/${playlist.id}');
@@ -1960,8 +2021,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage>
                     child: MusicCoverImage(
                       url: playlist.coverUrl,
                       fit: BoxFit.cover,
-                      cacheWidth: 400,
-                      cacheHeight: 400,
+                      decodeSide: decodeSide,
                       filterQuality: FilterQuality.high,
                       errorWidget: Icon(
                         Icons.music_note,
