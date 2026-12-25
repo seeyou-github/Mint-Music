@@ -461,6 +461,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer>
         key: ValueKey('mp_cover_img_${song.id}'),
         songId: song.id,
         filePath: song.filePath,
+        allowFileFallback: true,
         mediaStoreId: song.mediaStoreId,
         fit: BoxFit.cover,
         placeholder: placeholder,

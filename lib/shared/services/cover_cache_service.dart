@@ -190,6 +190,26 @@ class CoverCacheService {
     }
   }
 
+  /// 播放本地歌曲时顺便取一次封面：缓存（内存 / 磁盘 / MediaStore）命中
+  /// 直接返回；没有缓存时再从音频文件里提取内嵌封面并回填。
+  ///
+  /// 列表滚动时不再读文件，封面只在「播放这首歌」时按需读取一次
+  /// （提取结果会被负缓存 / 去重，同一首歌不会反复读）。
+  Future<Uint8List?> ensureLocalArtwork(Song song) async {
+    final filePath = song.filePath;
+    if (filePath == null || filePath.isEmpty) return null;
+    try {
+      final cached = await getArtwork(
+        song.id,
+        mediaStoreId: song.mediaStoreId,
+      );
+      if (cached != null && cached.isNotEmpty) return cached;
+    } catch (_) {
+      // 读缓存失败不挡播放，继续尝试从文件提取。
+    }
+    return extractArtworkFromFile(song.id, filePath);
+  }
+
   /// 直接缓存封面字节（桌面端从音频文件内嵌封面提取时使用）。
   Future<void> putArtwork(String songId, Uint8List bytes) async {
     if (bytes.isEmpty) return;

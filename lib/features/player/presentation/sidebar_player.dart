@@ -223,6 +223,7 @@ class SidebarPlayer extends ConsumerWidget {
         key: ValueKey('sidebar_cover_img_${song.id}'),
         songId: song.id,
         filePath: song.filePath,
+        allowFileFallback: true,
         mediaStoreId: song.mediaStoreId,
         fit: BoxFit.cover,
         placeholder: placeholder,

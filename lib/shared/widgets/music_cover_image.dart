@@ -33,10 +33,17 @@ class MusicCoverImage extends StatefulWidget {
 
   /// 曲库索引里记录的「是否有封面」。
   ///
-  /// `false` 表示索引明确记录这首歌没有内嵌封面，此时不再现场读文件兜底：
-  /// 列表滚动时每首无封面的大文件都被重读一遍会把 UI / 磁盘拖垮。
+  /// `false` 表示索引明确记录这首歌没有内嵌封面，此时不再现场读文件兜底。
   /// `null` 表示未知，仍允许兜底提取。
   final bool? hasCover;
+
+  /// 封面缓存未命中时，是否允许现场从 [filePath] 读取音频文件的内嵌封面。
+  ///
+  /// 默认 **false**：歌曲列表滚动时不能读音频文件（每首无封面的歌都要解析
+  /// 一次文件，大文件会把 UI / 磁盘拖垮）。只有播放页这类「当前正在播放
+  /// 的单首歌」才传 true，配合 [CoverCacheService.ensureLocalArtwork] 在
+  /// 播放时顺便读取一次并写进封面缓存。
+  final bool allowFileFallback;
   final double? width;
   final double? height;
   final BoxFit fit;
@@ -66,6 +73,7 @@ class MusicCoverImage extends StatefulWidget {
     this.mediaStoreId,
     this.filePath,
     this.hasCover,
+    this.allowFileFallback = false,
     this.width,
     this.height,
     this.fit = BoxFit.cover,
@@ -173,7 +181,8 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
         oldWidget.songId != widget.songId ||
         oldWidget.mediaStoreId != widget.mediaStoreId ||
         oldWidget.filePath != widget.filePath ||
-        oldWidget.hasCover != widget.hasCover) {
+        oldWidget.hasCover != widget.hasCover ||
+        oldWidget.allowFileFallback != widget.allowFileFallback) {
       _prepare();
       return;
     }
@@ -224,10 +233,11 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
       // 典型场景是「在线歌曲播放中点了下载，随即在本地音乐页播放」——
       // 扫描可能发生在封面写入文件之前，索引里 hasCover=false 且缓存为空。
       //
-      // 索引已明确记录没有封面的歌（hasCover == false）不再读文件：列表
-      // 滚动时每次重建都去解析 100MB 的音频文件会把 UI 拖到卡顿。提取本身
-      // 也交给 CoverCacheService：后台 isolate + 并发限制 + 去重 + 负缓存。
+      // 只有播放页这类单曲场景（allowFileFallback == true）才允许读文件；
+      // 列表默认不允许，否则滚动时每首无封面的歌都要解析一次音频文件。
+      // 提取本身交给 CoverCacheService：后台 isolate + 并发限制 + 去重 + 负缓存。
       if ((bytes == null || bytes.isEmpty) &&
+          widget.allowFileFallback &&
           widget.hasCover != false &&
           widget.filePath != null &&
           widget.filePath!.isNotEmpty) {

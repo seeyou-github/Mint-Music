@@ -906,6 +906,7 @@ class _PlayerCoverPage extends ConsumerWidget {
         key: ValueKey('fp_cover_${song.id}'),
         songId: song.id,
         filePath: song.filePath,
+        allowFileFallback: true,
         mediaStoreId: song.mediaStoreId,
         fit: BoxFit.cover,
         cacheWidth: 1536,

@@ -479,8 +479,11 @@ class LocalMusicRepository {
 
         // 第二遍：MediaStore 里没有的 `.webm` / `.weba`，按文件本身解析标签
         // （和桌面端同一条路径，能拿到内嵌封面）。
+        // 和桌面端一样，文件 stat 放到后台 isolate 批量做，不在主 isolate
+        // 上逐个文件等 I/O。
         final pendingExtras = <String>[];
         final extraStamps = <String, int>{};
+        final extraStampsAll = await _statModifiedTimes(extraWebmFiles);
         for (final filePath in extraWebmFiles) {
           final id = _genId(filePath);
           if (newSongsMap.containsKey(id)) {
@@ -489,12 +492,7 @@ class LocalMusicRepository {
             continue;
           }
           final existing = _songsMap[id];
-          int? stamp;
-          try {
-            stamp = (await File(filePath).stat()).modified.millisecondsSinceEpoch;
-          } catch (_) {
-            stamp = null;
-          }
+          final stamp = extraStampsAll[filePath];
           if (existing != null &&
               stamp != null &&
               existing.fileModified == stamp) {
@@ -727,49 +725,12 @@ class LocalMusicRepository {
       for (final path in knownPaths)
         if (path.isNotEmpty) path.replaceAll('\\', '/'),
     };
-    final seen = <String>{};
-    final result = <String>[];
-    for (final dir in _scannedDirs) {
-      for (final path in await _listFilesWithExtensions(dir, _webmExtensions)) {
-        final normalized = path.replaceAll('\\', '/');
-        if (!seen.add(normalized)) continue;
-        if (known.contains(normalized)) continue;
-        result.add(path);
-      }
-    }
-    result.sort();
-    return result;
+    final dirs = List<String>.from(_scannedDirs);
+    // 递归列目录是文件 I/O：放到后台 isolate，避免文件多时拖慢主 isolate。
+    return Isolate.run(() => _collectWebmFilesWorker(dirs, known));
   }
 
-  /// MediaStore 归到视频库里、需要按文件补扫的扩展名。
-  static const Set<String> _webmExtensions = {'.webm', '.weba'};
-
-  /// 递归列出目录下指定扩展名的文件（只看文件名，不读内容）。
-  Future<List<String>> _listFilesWithExtensions(
-    String dir,
-    Set<String> extensions,
-  ) async {
-    final result = <String>[];
-    try {
-      final directory = Directory(dir);
-      if (!await directory.exists()) return result;
-      await for (final entity in directory.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (entity is! File) continue;
-        final path = entity.path;
-        final dot = path.lastIndexOf('.');
-        if (dot < 0) continue;
-        if (!extensions.contains(path.substring(dot).toLowerCase())) continue;
-        result.add(path);
-      }
-    } catch (e) {
-      debugPrint('[LocalMusic] 补扫目录失败 $dir: $e');
-    }
-    return result;
-  }
-
+  /// MediaStore 归到视频库里、需要按文件补扫的扩展名见 `_collectWebmFilesWorker`。
   Future<Uint8List?> getCoverData(int mediaStoreId) async {
     try {
       return await _audioQuery.queryArtwork(
@@ -1242,6 +1203,46 @@ Future<Map<String, int?>> _statModifiedTimesWorker(List<String> paths) async {
       result[path] = null;
     }
   }
+  return result;
+}
+
+/// 后台递归列出扫描目录里 MediaStore 没有的 `.webm` / `.weba` 文件。
+///
+/// 只看文件名不读内容；目录遍历是文件 I/O，放后台 isolate 执行。
+Future<List<String>> _collectWebmFilesWorker(
+  List<String> dirs,
+  Set<String> known,
+) async {
+  const extensions = {'.webm', '.weba'};
+  final seen = <String>{};
+  final result = <String>[];
+  for (final dir in dirs) {
+    final paths = <String>[];
+    try {
+      final directory = Directory(dir);
+      if (!await directory.exists()) continue;
+      await for (final entity in directory.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File) continue;
+        final path = entity.path;
+        final dot = path.lastIndexOf('.');
+        if (dot < 0) continue;
+        if (!extensions.contains(path.substring(dot).toLowerCase())) continue;
+        paths.add(path);
+      }
+    } catch (e) {
+      debugPrint('[LocalMusic] 补扫目录失败 $dir: $e');
+    }
+    for (final path in paths) {
+      final normalized = path.replaceAll('\\', '/');
+      if (!seen.add(normalized)) continue;
+      if (known.contains(normalized)) continue;
+      result.add(path);
+    }
+  }
+  result.sort();
   return result;
 }
 

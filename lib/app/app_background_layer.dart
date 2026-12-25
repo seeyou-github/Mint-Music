@@ -339,6 +339,7 @@ class _CoverBlurBackgroundState extends ConsumerState<_CoverBlurBackground> {
       songId: song.id,
       mediaStoreId: song.mediaStoreId,
       filePath: song.filePath,
+      allowFileFallback: true,
       fit: BoxFit.cover,
       width: double.infinity,
       height: double.infinity,

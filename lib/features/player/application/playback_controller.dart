@@ -13,6 +13,7 @@ import '../platform/audio_handler.dart';
 import '../platform/audio_effect_service.dart';
 import '../../../core/l10n/l10n.dart';
 import '../../../core/services/audio_service_init.dart';
+import '../../../shared/services/cover_cache_service.dart';
 import '../../plugin/application/music_source_manager.dart';
 import '../../plugin/application/plugin_providers.dart';
 import '../../plugin/data/source_health_store.dart';
@@ -90,6 +91,11 @@ final playbackControllerProvider =
       // 「最近播放」：开始播放时记一条（歌曲 + 时间 + 来源快照）。
       final recentRepo = ref.read(recentlyPlayedRepositoryProvider);
       controller.onPlayStarted = (song) {
+        // 本地歌曲：播放时顺便从音频文件里取一次封面（没有缓存时）。
+        // 列表滚动不再读文件，封面只在真正播放这首歌时按需提取一次。
+        if (song.isLocal) {
+          unawaited(CoverCacheService().ensureLocalArtwork(song));
+        }
         // 记下来源（歌单 / 专辑 / 作者 / 搜索）以及播放时的音乐平台：
         // 最近播放的「更多」弹框据此显示来源并跳回原页面；平台用于在
         // 原插件被卸载 / 更换后回退到同平台的其它插件。
