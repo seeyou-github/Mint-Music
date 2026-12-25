@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:path/path.dart' as p;
 
+import '../../features/local/data/local_metadata_reader.dart';
 import '../../features/player/domain/models/song.dart';
 import 'cache_paths.dart';
 import 'cover_art_cache.dart';
@@ -42,6 +44,87 @@ class CoverCacheService {
 
   /// 正在进行的提取任务，防止重复提取
   final Map<String, Future<Uint8List?>> _pending = {};
+
+  /// 本次运行内已确认「音频文件里没有内嵌封面」的歌曲 id。
+  ///
+  /// 无封面的歌曲缓存永远是 miss，没有负缓存的话列表每次滚回来都会重新
+  /// 解析一遍音频文件（大文件非常伤）。封面被改动时通过 [invalidate] /
+  /// [forgetMissingEmbeddedArtwork] 清掉对应项。
+  final Set<String> _noEmbeddedArtwork = <String>{};
+
+  /// 正在从音频文件提取封面的任务（按文件路径去重）。
+  final Map<String, Future<Uint8List?>> _fileExtractions = {};
+
+  /// 文件提取并发上限：大文件解析吃 I/O，滚动列表时不能让磁盘被打满。
+  static const int _maxFileExtractions = 2;
+  int _activeFileExtractions = 0;
+  final Queue<Completer<void>> _fileExtractionQueue = Queue();
+
+  /// 该歌曲是否已经确认「音频文件里没有内嵌封面」。
+  bool isKnownMissingEmbeddedArtwork(String songId) =>
+      _noEmbeddedArtwork.contains(songId);
+
+  /// 忘记负缓存（封面被写入 / 删除 / 刷新后允许重新检查）。
+  void forgetMissingEmbeddedArtwork(String songId) {
+    _noEmbeddedArtwork.remove(songId);
+  }
+
+  /// 从本地音频文件里提取内嵌封面并回填缓存。
+  ///
+  /// 和以前在 UI isolate 上直接 `LocalMetadataReader.read` 不同：
+  /// * 解析放在后台 isolate，不卡渲染帧；
+  /// * 同一文件并发去重，最多 [_maxFileExtractions] 个任务同时跑；
+  /// * 解析不到封面记入负缓存，本次运行内不再重复读这个文件。
+  Future<Uint8List?> extractArtworkFromFile(String songId, String filePath) {
+    if (_noEmbeddedArtwork.contains(songId)) return Future.value(null);
+    final existing = _fileExtractions[filePath];
+    if (existing != null) return existing;
+    final future = _extractArtworkFromFile(songId, filePath);
+    _fileExtractions[filePath] = future;
+    return future.whenComplete(() => _fileExtractions.remove(filePath));
+  }
+
+  Future<Uint8List?> _extractArtworkFromFile(
+    String songId,
+    String filePath,
+  ) async {
+    await _acquireFileExtraction();
+    try {
+      final metadata = await Isolate.run(
+        () => LocalMetadataReader.read(filePath),
+      );
+      final artwork = metadata.artwork;
+      if (artwork == null || artwork.isEmpty) {
+        _noEmbeddedArtwork.add(songId);
+        return null;
+      }
+      _putMemCache(songId, artwork);
+      unawaited(_writeToDisk(songId, artwork));
+      return artwork;
+    } catch (e) {
+      debugPrint('[CoverCache] 从音频文件提取封面失败 $filePath: $e');
+      _noEmbeddedArtwork.add(songId);
+      return null;
+    } finally {
+      _releaseFileExtraction();
+    }
+  }
+
+  Future<void> _acquireFileExtraction() async {
+    if (_activeFileExtractions >= _maxFileExtractions) {
+      final waiter = Completer<void>();
+      _fileExtractionQueue.add(waiter);
+      await waiter.future;
+    }
+    _activeFileExtractions++;
+  }
+
+  void _releaseFileExtraction() {
+    _activeFileExtractions--;
+    if (_fileExtractionQueue.isNotEmpty) {
+      _fileExtractionQueue.removeFirst().complete();
+    }
+  }
 
   /// 获取磁盘缓存目录（固定为 `AppData\temp\local_songs_image_cache`）。
   Future<Directory> _getCacheDir() async {
@@ -110,6 +193,7 @@ class CoverCacheService {
   /// 直接缓存封面字节（桌面端从音频文件内嵌封面提取时使用）。
   Future<void> putArtwork(String songId, Uint8List bytes) async {
     if (bytes.isEmpty) return;
+    _noEmbeddedArtwork.remove(songId);
     _putMemCache(songId, bytes);
     await _writeToDisk(songId, bytes);
   }
@@ -228,6 +312,7 @@ class CoverCacheService {
 
   /// 使特定歌曲的缓存失效
   void invalidate(String songId) {
+    _noEmbeddedArtwork.remove(songId);
     CoverArtCache.instance.invalidate(_memoryKey(songId));
     _diskPath(songId).then((path) {
       File(path).exists().then((exists) {
@@ -307,6 +392,7 @@ class CoverCacheService {
 
   /// 清除所有缓存
   Future<void> clearAll() async {
+    _noEmbeddedArtwork.clear();
     CoverArtCache.instance.invalidateLocalKeys();
     try {
       final dir = await _getCacheDir();

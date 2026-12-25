@@ -322,6 +322,7 @@ class _PlayQueueSheetContentState
                                             url: queueSong.coverUrl,
                                             songId: queueSong.id,
                                             filePath: queueSong.filePath,
+                                            hasCover: queueSong.hasCover,
                                             mediaStoreId:
                                                 queueSong.mediaStoreId,
                                             fit: BoxFit.cover,

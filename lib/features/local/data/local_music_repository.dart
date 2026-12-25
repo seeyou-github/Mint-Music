@@ -416,8 +416,10 @@ class LocalMusicRepository {
 
         final newSongsMap = <String, Song>{};
         var processed = 0;
+        var lastReported = 0;
         void report({bool force = false}) {
-          if (!force && processed % 20 != 0) return;
+          if (!force && processed - lastReported < 20) return;
+          lastReported = processed;
           final progress = ScanProgress(
             processed: processed,
             total: total,
@@ -593,9 +595,13 @@ class LocalMusicRepository {
 
       final newSongsMap = <String, Song>{};
       var processed = 0;
+      var lastReported = 0;
       final coverCache = CoverCacheService();
       void report({bool force = false}) {
-        if (!force && processed % 10 != 0) return;
+        // 并行解析时每批是 12 个文件，按「距上次上报满 10 个」节流比
+        // `processed % 10 == 0` 更平滑（后者可能要等好几批才命中一次）。
+        if (!force && processed - lastReported < 10) return;
+        lastReported = processed;
         final progress = ScanProgress(
           processed: processed,
           total: total,
@@ -606,17 +612,14 @@ class LocalMusicRepository {
       }
 
       // 先比文件修改时间：没改过的直接复用索引；变过 / 新增的才解析标签。
+      // stat 放到后台 isolate 批量做，文件多时不在主 isolate 上逐个等 I/O。
       final pendingPaths = <String>[];
       final pendingStamps = <String, int>{};
+      final stamps = await _statModifiedTimes(files);
       for (final filePath in files) {
         final id = _genId(filePath);
         final existing = _songsMap[id];
-        int? stamp;
-        try {
-          stamp = (await File(filePath).stat()).modified.millisecondsSinceEpoch;
-        } catch (_) {
-          stamp = null;
-        }
+        final stamp = stamps[filePath];
         if (existing != null && stamp != null && existing.fileModified == stamp) {
           newSongsMap[id] = existing;
           processed++;
@@ -992,25 +995,52 @@ class LocalMusicRepository {
   }
 
   /// 在后台 isolate 里分批解析标签，逐批回调（每批约 12 个文件）。
+  ///
+  /// 文件多时拆给多个 isolate 并行解析：以前单 isolate 串行，碰到 100MB 的
+  /// 大文件会把整批进度卡住；现在最多 4 路并行，每路独立按批回传，主 isolate
+  /// 收到一批就立刻组装歌曲并释放封面字节。
   Future<void> _forEachMetadataBatch(
     List<String> paths,
     Future<void> Function(Map<String, LocalAudioMetadata> batch) onBatch,
   ) async {
     if (paths.isEmpty) return;
+    final workerCount = paths.length >= 8 ? 4 : (paths.length >= 2 ? 2 : 1);
     final receive = ReceivePort();
-    final isolate = await Isolate.spawn(
-      _metadataBatchWorker,
-      _MetadataBatchRequest(receive.sendPort, paths),
-    );
+    final isolates = <Isolate>[];
     try {
+      final chunks = List.generate(workerCount, (_) => <String>[]);
+      for (var i = 0; i < paths.length; i++) {
+        chunks[i % workerCount].add(paths[i]);
+      }
+      for (final chunk in chunks) {
+        isolates.add(
+          await Isolate.spawn(
+            _metadataBatchWorker,
+            _MetadataBatchRequest(receive.sendPort, chunk),
+          ),
+        );
+      }
+      var finished = 0;
       await for (final message in receive) {
-        if (message == null) break;
+        if (message == null) {
+          finished++;
+          if (finished >= isolates.length) break;
+          continue;
+        }
         await onBatch(message as Map<String, LocalAudioMetadata>);
       }
     } finally {
       receive.close();
-      isolate.kill(priority: Isolate.immediate);
+      for (final isolate in isolates) {
+        isolate.kill(priority: Isolate.immediate);
+      }
     }
+  }
+
+  /// 在后台 isolate 里批量 `stat` 文件修改时间，避免主 isolate 逐个文件做 I/O。
+  static Future<Map<String, int?>> _statModifiedTimes(List<String> paths) {
+    if (paths.isEmpty) return Future.value(const <String, int?>{});
+    return Isolate.run(() => _statModifiedTimesWorker(paths));
   }
 
   /// 两首歌写入 `local_songs` 后的数据是否完全一致（用于跳过无变化的行）。
@@ -1200,6 +1230,19 @@ class LocalMusicRepository {
       debugPrint('[LocalMusic] 迁移旧索引失败: $e');
     }
   }
+}
+
+/// 后台批量取文件修改时间（毫秒）；读不到的文件返回 null。
+Future<Map<String, int?>> _statModifiedTimesWorker(List<String> paths) async {
+  final result = <String, int?>{};
+  for (final path in paths) {
+    try {
+      result[path] = (await File(path).stat()).modified.millisecondsSinceEpoch;
+    } catch (_) {
+      result[path] = null;
+    }
+  }
+  return result;
 }
 
 class _MetadataBatchRequest {

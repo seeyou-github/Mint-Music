@@ -335,23 +335,82 @@ class LocalMetadataReader {
         }
       }
 
-      // 没有 VBR 头（或没带帧数）：逐帧走一遍统计帧数——VBR 文件按首帧
-      // 码率估算会差出一大截（首帧码率 ≠ 平均码率）。
-      final counted = await _countMpegFrames(raf, audioStart + i, fileLength);
-      if (counted != null && frame.sampleRate > 0) {
-        final total =
-            counted * frame.samplesPerFrame * 1000 ~/ frame.sampleRate;
-        if (total > 0) return total;
+      // 没有 VBR 头（或没带帧数）：不能再整首逐帧计数——100MB 的 MP3 要读
+      // 完整个文件，大文件扫描会被拖到秒级。小文件逐帧统计保证精确；大文件
+      // 抽样若干位置判断 CBR / VBR 后按码率估算，读取量固定在几百 KB。
+      final frameStart = audioStart + i;
+      final audioBytes = fileLength - frameStart;
+      if (frame.sampleRate > 0 && audioBytes > 0) {
+        if (audioBytes <= _mp3FullScanLimit) {
+          final counted = await _countMpegFrames(raf, frameStart, fileLength);
+          if (counted != null) {
+            final total =
+                counted * frame.samplesPerFrame * 1000 ~/ frame.sampleRate;
+            if (total > 0) return total;
+          }
+        }
+        final estimated = await _estimateMpegDuration(
+          raf,
+          frameStart,
+          fileLength,
+          frame.bitrate,
+        );
+        if (estimated != null) return estimated;
       }
 
       // 兜底：按首帧码率估算（尽力而为）
       if (frame.bitrate > 0) {
-        final audioBytes = fileLength - audioStart;
         return (audioBytes * 8 * 1000) ~/ frame.bitrate;
       }
       return null;
     }
     return null;
+  }
+
+  /// 大文件不做全文件逐帧扫描的阈值：8MB 以内的 MP3 逐帧统计仍然很快。
+  static const int _mp3FullScanLimit = 8 * 1024 * 1024;
+
+  /// 抽样估算 MP3 时长（无 Xing/VBRI 头的大文件用）。
+  ///
+  /// 在音频区均匀取若干采样点，每个点最多读 8KB 找帧头：所有采样点码率
+  /// 都等于首帧码率就按 CBR 精确计算；否则视为 VBR，用采样码率均值估算
+  /// 平均码率。总读取量固定在 100KB 左右，与文件大小无关。
+  static Future<int?> _estimateMpegDuration(
+    RandomAccessFile raf,
+    int start,
+    int fileLength,
+    int firstBitrate,
+  ) async {
+    if (firstBitrate <= 0) return null;
+    final audioBytes = fileLength - start;
+    if (audioBytes <= 0) return null;
+
+    const sampleCount = 16;
+    const sampleWindow = 8192;
+    var sumBitrate = firstBitrate;
+    var samples = 1;
+    var allSame = true;
+    for (var k = 1; k <= sampleCount; k++) {
+      final probe = start + (audioBytes * k) ~/ (sampleCount + 1);
+      final remain = fileLength - probe;
+      if (remain < 4) continue;
+      final size = remain < sampleWindow ? remain : sampleWindow;
+      await raf.setPosition(probe);
+      final buffer = await raf.read(size);
+      for (var j = 0; j + 4 <= buffer.length; j++) {
+        if (buffer[j] != 0xFF || (buffer[j + 1] & 0xE0) != 0xE0) continue;
+        final frame = _parseMpegFrameHeader(buffer, j);
+        if (frame == null || frame.bitrate <= 0) continue;
+        sumBitrate += frame.bitrate;
+        samples++;
+        if (frame.bitrate != firstBitrate) allSame = false;
+        break;
+      }
+    }
+
+    final bitrate = allSame ? firstBitrate : sumBitrate ~/ samples;
+    if (bitrate <= 0) return null;
+    return (audioBytes * 8 * 1000) ~/ bitrate;
   }
 
   /// 从 [start] 起逐帧走一遍统计 MPEG 帧数（无 Xing/VBRI 的 VBR 文件用）。
@@ -1360,9 +1419,10 @@ class LocalMetadataReader {
     7350,
   ];
 
-  /// ADTS(AAC) 时长：按帧长逐帧走一遍，帧数 × 1024 / 采样率。
+  /// ADTS(AAC) 时长：只读开头一小段帧求平均帧长，再按文件字节数外推总帧数。
   ///
-  /// 用缓冲分块读取而不是每帧 seek，整库扫描时也不会太慢。
+  /// 以前是整首逐帧走一遍，大文件（100MB+）扫描时等于把整个文件读完；
+  /// ADTS 帧长在同一文件里基本恒定，取前 64 帧求均值足够准。
   static Future<int?> _readAdtsDuration(
     RandomAccessFile raf,
     int fileLength,
@@ -1379,11 +1439,14 @@ class LocalMetadataReader {
     }
 
     const blockSize = 256 * 1024;
+    const sampleFrames = 64;
+    final start = pos;
     var frames = 0;
+    var sampledBytes = 0;
     int? sampleRate;
     var buffer = Uint8List(0);
     var bufferStart = pos;
-    while (pos + 7 <= fileLength) {
+    while (frames < sampleFrames && pos + 7 <= fileLength) {
       if (pos + 7 > bufferStart + buffer.length) {
         bufferStart = pos;
         await raf.setPosition(pos);
@@ -1403,11 +1466,20 @@ class LocalMetadataReader {
       if (frameLength < headerLength) break;
       sampleRate ??= _adtsSampleRates[rateIndex];
       frames++;
+      sampledBytes += frameLength;
       pos += frameLength;
     }
 
     if (frames <= 0 || sampleRate == null || sampleRate <= 0) return null;
-    return frames * 1024 * 1000 ~/ sampleRate;
+    // 已经把整个文件走完（小文件 / 采样帧数不够多）：直接用实际帧数。
+    if (pos + 7 > fileLength) {
+      return frames * 1024 * 1000 ~/ sampleRate;
+    }
+    final audioBytes = fileLength - start;
+    final avgFrameBytes = sampledBytes / frames;
+    if (avgFrameBytes <= 0) return null;
+    final estimatedFrames = audioBytes / avgFrameBytes;
+    return (estimatedFrames * 1024 * 1000 / sampleRate).round();
   }
 
   // ==================== 公共解析 ====================

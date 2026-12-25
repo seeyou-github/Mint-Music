@@ -7,7 +7,6 @@ import '../services/cover_art_cache.dart';
 import '../services/cover_cache_service.dart';
 import '../services/cover_fetcher.dart';
 import '../services/cover_image_key.dart';
-import '../../features/local/data/local_metadata_reader.dart';
 import 'cover_image_provider.dart';
 import 'cover_page_scope.dart';
 
@@ -31,6 +30,13 @@ class MusicCoverImage extends StatefulWidget {
   /// 从音频文件里提取内嵌封面并回填缓存——否则「文件明明有封面，播放页
   /// 却不显示」。
   final String? filePath;
+
+  /// 曲库索引里记录的「是否有封面」。
+  ///
+  /// `false` 表示索引明确记录这首歌没有内嵌封面，此时不再现场读文件兜底：
+  /// 列表滚动时每首无封面的大文件都被重读一遍会把 UI / 磁盘拖垮。
+  /// `null` 表示未知，仍允许兜底提取。
+  final bool? hasCover;
   final double? width;
   final double? height;
   final BoxFit fit;
@@ -59,6 +65,7 @@ class MusicCoverImage extends StatefulWidget {
     this.songId,
     this.mediaStoreId,
     this.filePath,
+    this.hasCover,
     this.width,
     this.height,
     this.fit = BoxFit.cover,
@@ -94,6 +101,7 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
 
   /// 通知所有封面组件：这张封面变了，请重新取图。
   static void refresh(String songId) {
+    CoverCacheService().forgetMissingEmbeddedArtwork(songId);
     CoverArtCache.instance.invalidate('local:$songId');
     _revision++;
   }
@@ -164,7 +172,8 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
     if (oldWidget.url != widget.url ||
         oldWidget.songId != widget.songId ||
         oldWidget.mediaStoreId != widget.mediaStoreId ||
-        oldWidget.filePath != widget.filePath) {
+        oldWidget.filePath != widget.filePath ||
+        oldWidget.hasCover != widget.hasCover) {
       _prepare();
       return;
     }
@@ -214,16 +223,20 @@ class _MusicCoverImageState extends State<MusicCoverImage> {
       // 缓存未命中但有本地文件：现场提取内嵌封面并回填缓存。
       // 典型场景是「在线歌曲播放中点了下载，随即在本地音乐页播放」——
       // 扫描可能发生在封面写入文件之前，索引里 hasCover=false 且缓存为空。
+      //
+      // 索引已明确记录没有封面的歌（hasCover == false）不再读文件：列表
+      // 滚动时每次重建都去解析 100MB 的音频文件会把 UI 拖到卡顿。提取本身
+      // 也交给 CoverCacheService：后台 isolate + 并发限制 + 去重 + 负缓存。
       if ((bytes == null || bytes.isEmpty) &&
+          widget.hasCover != false &&
           widget.filePath != null &&
           widget.filePath!.isNotEmpty) {
         try {
-          final metadata = await LocalMetadataReader.read(widget.filePath!);
-          final artwork = metadata.artwork;
-          if (artwork != null && artwork.isNotEmpty) {
-            unawaited(cache.putArtwork(songId, artwork));
-            bytes = artwork;
-          }
+          final artwork = await cache.extractArtworkFromFile(
+            songId,
+            widget.filePath!,
+          );
+          if (artwork != null && artwork.isNotEmpty) bytes = artwork;
         } catch (e) {
           debugPrint('[MusicCoverImage] 从音频文件提取封面失败: $e');
         }

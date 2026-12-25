@@ -309,6 +309,7 @@ class SongListItem extends ConsumerWidget {
         url: hasCoverUrl ? coverUrl : null,
         songId: song.id,
         filePath: song.filePath,
+        hasCover: song.hasCover,
         mediaStoreId: song.mediaStoreId,
         width: 44,
         height: 44,
