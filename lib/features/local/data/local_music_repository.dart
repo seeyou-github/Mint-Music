@@ -461,6 +461,7 @@ class LocalMusicRepository {
           pendingAudio[filePath] = audio;
         }
 
+        final coverCache = CoverCacheService();
         await _forEachMetadataBatch(pendingPaths, (batch) async {
           for (final entry in batch.entries) {
             final audio = pendingAudio[entry.key];
@@ -471,6 +472,13 @@ class LocalMusicRepository {
             newSongsMap[id] = merged;
             if (existing == null || !_sameIndexedSong(existing, merged)) {
               _markSongDirty(id);
+            }
+            // 和桌面端一样，扫描时把文件内嵌封面写入封面缓存：列表滚动时
+            // 直接命中缓存显示，不再读音频文件；没有内嵌封面的歌缓存为空，
+            // 列表显示占位图，只有播放时才会按需从文件补读一次。
+            final artwork = entry.value.artwork;
+            if (artwork != null && artwork.isNotEmpty) {
+              unawaited(coverCache.putArtwork(id, artwork));
             }
             processed++;
             report();
@@ -506,7 +514,6 @@ class LocalMusicRepository {
         }
 
         if (pendingExtras.isNotEmpty) {
-          final coverCache = CoverCacheService();
           await _forEachMetadataBatch(pendingExtras, (batch) async {
             for (final entry in batch.entries) {
               final filePath = entry.key;
